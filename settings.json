@@ -39,7 +39,8 @@
     "npm:@ff-labs/pi-fff",
     "npm:pi-grok-cli",
     "git:github.com/dmmulroy/pi-web-tools",
-    "npm:pi-better"
+    "npm:pi-better",
+    "npm:@howaboua/pi-codex-conversion"
   ],
   "modelThinkingLevels": {
     "openai-codex/gpt-5.6-sol": "high",
@@ -50,6 +51,7 @@
   },
   "extensionChangelogVersions": {
     "{\"source\":\"https://github.com/joelhooks/pi-claude-bridge\",\"scope\":\"user\"}": "0.9.3",
-    "{\"source\":\"npm:pi-better\",\"scope\":\"user\"}": "0.2.0"
+    "{\"source\":\"npm:pi-better\",\"scope\":\"user\"}": "0.2.0",
+    "{\"source\":\"npm:@howaboua/pi-codex-conversion\",\"scope\":\"user\"}": "3.0.52"
   }
 }

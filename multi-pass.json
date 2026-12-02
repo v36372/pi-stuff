@@ -4,6 +4,11 @@
       "provider": "openai-codex",
       "index": 2,
       "label": "tin"
+    },
+    {
+      "provider": "openai-codex",
+      "index": 3,
+      "label": "tin.trng.ng"
     }
   ],
   "pools": [
@@ -19,5 +24,8 @@
     }
   ],
   "chains": [],
-  "presets": []
+  "presets": [],
+  "statusBar": false,
+  "interceptModel": false,
+  "tokenKeeper": false
 }
