@@ -22,6 +22,8 @@ import { basename, dirname, extname, join } from "node:path";
 const ENTRY_TYPE = "image-store-v1";
 const CONTEXT_MESSAGE_TYPE = "image-store-context-v1";
 export const DETAILS_KEY = "__pi_image_store";
+/** Text left in a tool result whose image moved to the sidecar store. */
+export const EXTERNAL_PLACEHOLDER = "[image stored externally]";
 const STORE_DIRECTORY = "image-store";
 const MAX_CACHE_BYTES = 32 * 1024 * 1024;
 const LIVE_REGISTRY = Symbol.for("pi.image-store.live-registry.v2");
@@ -544,7 +546,7 @@ export default function imageStoreExtension(pi: ExtensionAPI) {
 		}
 		const persistedContent = content.map((block) =>
 			block.type === "text" && refsFromText(block.text).length > 0
-				? { type: "text" as const, text: "[image stored externally]" }
+				? { type: "text" as const, text: EXTERNAL_PLACEHOLDER }
 				: block
 		);
 		const details = event.details && typeof event.details === "object" ? event.details : {};

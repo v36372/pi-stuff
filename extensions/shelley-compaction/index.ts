@@ -8,6 +8,29 @@ import {
   applyCompaction, compactIndex, compactionView, contextTokens, ContextNudger,
   itemTokens, prepareRecord, recentStart, type Compaction, type Item,
 } from "./core.ts";
+import {
+  ContentAddressedImageStore, DETAILS_KEY, EXTERNAL_PLACEHOLDER, rehydrateMessages,
+} from "../image-store/index.ts";
+
+// image-store swaps tool and pasted images for sidecar refs and restores them in
+// its `context` hook. This extension replaces that output with its own projection
+// of session entries, so restore the images here too. Custom messages lose their
+// details in convertToLlm, so read refs from the source entry. A trimmed tool
+// result no longer carries the placeholder; leave its image out.
+const imageStore = new ContentAddressedImageStore();
+export async function withImages(ctx: ExtensionContext, items: Item[]): Promise<Item["message"][]> {
+  return Promise.all(items.map(async (it) => {
+    if (it.note !== undefined || it.from !== it.to) return it.message;
+    const entry = ctx.sessionManager.getEntry(it.from) as any;
+    const details = entry?.type === "message" ? entry.message?.details
+      : entry?.type === "custom_message" ? entry.details : undefined;
+    if (!details?.[DETAILS_KEY]) return it.message;
+    if (it.message.role === "toolResult" && !JSON.stringify(it.message.content).includes(EXTERNAL_PLACEHOLDER)) return it.message;
+    const [restored] = await rehydrateMessages([{ ...it.message, details }], imageStore);
+    const { details: _details, ...message } = restored;
+    return message as Item["message"];
+  }));
+}
 
 // A record is one append, never a sequence of Pi content edits. JSONL's durability
 // is Pi's, not SQLite's: an incomplete line replays as no compaction, not half a batch.
@@ -156,7 +179,7 @@ and trim tool outputs. Originals stay in the session.`,
     },
   });
 
-  pi.on("context_with_system", (event, ctx) => {
+  pi.on("context_with_system", async (event, ctx) => {
     try {
       ctx.signal?.throwIfAborted();
       let items = history(ctx);
@@ -172,7 +195,7 @@ and trim tool outputs. Originals stay in the session.`,
       // The extension owns conversation projection. Pi still owns the current
       // prompt/tool loadout; checkpoint it so removed ranges cannot strand deltas.
       const system = getCurrentSystemMessage(convertToLlm(event.messages));
-      return { messages: [...(system ? [system] : []), ...items.map(it => it.message)] };
+      return { messages: [...(system ? [system] : []), ...await withImages(ctx, items)] };
     } catch (error) {
       // Pi swallows hook exceptions, and still invokes streamFunction with an aborted
       // signal. Also replace the input: even a provider ignoring abort sees no history.

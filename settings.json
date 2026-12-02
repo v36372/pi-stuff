@@ -1,7 +1,7 @@
 {
-  "lastChangelogVersion": "1.6.0",
-  "defaultProvider": "openai-codex",
-  "defaultModel": "gpt-5.6-sol",
+  "lastChangelogVersion": "1.7.0",
+  "defaultProvider": "openai-codex-2",
+  "defaultModel": "gpt-6.2-sol",
   "defaultTools": [
     "+codemode"
   ],
@@ -38,7 +38,8 @@
     "https://github.com/hjanuschka/pi-multi-pass",
     "npm:@ff-labs/pi-fff",
     "npm:pi-grok-cli",
-    "git:github.com/dmmulroy/pi-web-tools"
+    "git:github.com/dmmulroy/pi-web-tools",
+    "npm:pi-better"
   ],
   "modelThinkingLevels": {
     "openai-codex/gpt-5.6-sol": "high",
