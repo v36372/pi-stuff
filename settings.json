@@ -49,6 +49,7 @@
     "modal-inkling/inkling-2-mini": "low"
   },
   "extensionChangelogVersions": {
-    "{\"source\":\"https://github.com/joelhooks/pi-claude-bridge\",\"scope\":\"user\"}": "0.9.3"
+    "{\"source\":\"https://github.com/joelhooks/pi-claude-bridge\",\"scope\":\"user\"}": "0.9.3",
+    "{\"source\":\"npm:pi-better\",\"scope\":\"user\"}": "0.2.0"
   }
 }
