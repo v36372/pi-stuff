@@ -1,7 +1,7 @@
 {
   "lastChangelogVersion": "1.7.0",
   "defaultProvider": "openai-codex-2",
-  "defaultModel": "gpt-6.2-sol",
+  "defaultModel": "gpt-6.1-sol",
   "defaultTools": [
     "+codemode"
   ],
@@ -14,13 +14,14 @@
     "claude-bridge/claude-opus-5-5",
     "openai-codex/gpt-6.1-terra",
     "openai-codex-2/gpt-6.1-terra",
-    "opencode-go/deepseek-v4.1-flash",
+    "grok-cli/grok-4.6",
+    "grok-cli/grok-composer-2.5-fast",
+    "modal-inkling/inkling-2-mini",
     "openai-codex/gpt-6.1-sol",
     "openai-codex-2/gpt-6.1-sol",
-    "openai-codex/gpt-6.2-astra",
-    "openai-codex-2/gpt-6.2-astra",
     "openai-codex-3/gpt-6.1-sol",
-    "openai-codex-3/gpt-6.1-terra"
+    "openai-codex-3/gpt-6.1-terra",
+    "openai-codex/gpt-6.2-astra"
   ],
   "quietStartup": false,
   "doubleEscapeAction": "tree",
@@ -50,6 +51,6 @@
   "extensionChangelogVersions": {
     "{\"source\":\"https://github.com/joelhooks/pi-claude-bridge\",\"scope\":\"user\"}": "0.9.3",
     "{\"source\":\"npm:pi-better\",\"scope\":\"user\"}": "0.2.0",
-    "{\"source\":\"npm:@howaboua/pi-codex-conversion\",\"scope\":\"user\"}": "3.0.52"
+    "{\"source\":\"npm:@howaboua/pi-codex-conversion\",\"scope\":\"user\"}": "5.1.3"
   }
 }
