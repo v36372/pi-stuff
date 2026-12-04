@@ -33,7 +33,7 @@ Once you already have a clone:
 pi install /path/to/pi-stuff/extensions/pi-handoff
 ```
 
-This extension still registers `/better`. If `settings.json` already lists `npm:pi-better` under `packages`, remove or disable that package so the two do not both own the command.
+This extension still registers `/better`. This repo's `settings.json` does not list `npm:pi-better`; Pi auto-discovers `extensions/pi-handoff` the same way it loads the other folders here, so the command is registered once.
 
 ## Try it
 
