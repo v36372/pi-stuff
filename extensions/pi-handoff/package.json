@@ -1,6 +1,6 @@
 {
   "name": "pi-handoff",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Hands-off fork of pi-better: every prompt is routed through a switch classifier tree, rewritten, and shown for accept or reject — no /better required",
   "type": "module",
   "license": "MIT",

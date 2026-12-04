@@ -25,6 +25,16 @@ A `Decider` is switch's interface: questions in, answers with probabilities out.
 
 Per-node `model` fields go through `multiplexingDecider`, which reads the current node id from the view.
 
+## Classifier credentials
+
+Pi does not expose `/login` or `ModelRuntime.setRuntimeApiKey` on the extension API. `ModelRegistry` can refresh and report `getProviderAuthStatus`, but it cannot write a key.
+
+`/better-auto setup` therefore writes the same store `/login` uses: `~/.pi/agent/auth.json` via `writeApiKey` (`{ type: "api_key", key }`, file mode 0600). It also sets the process env var (for example `TYPESAFE_API_KEY`) and calls `modelRegistry.refresh()` so the choice works without restart. The selected `provider/id` is saved in `~/.pi/agent/handoff.json` and overlaid on `handoff.classifierModel`; that prefs file never holds secrets.
+
+`ctx.ui.input` echoes text, so the key prompt is a custom overlay (`src/secret-input.ts`) that stores characters and renders bullets. Status text goes through `keyStatus` / `statusWithoutSecret`, which return only whether a key is set and from where.
+
+On `session_start`, `maybePromptFirstRun` shows a one-shot overlay when no classifier key is present and the user has not dismissed it.
+
 ## Original `/better`
 
 `src/better-commands.ts` and `src/helper-run.ts` are the upstream helper: a forked read-only `pi` process, the Depth prompt in `helper.md`, and the progress widget. Automatic intercept does not spawn that process. Use `/better` when you want the slow, repo-grounded rewrite.

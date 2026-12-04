@@ -78,3 +78,8 @@ export function parseSettings(piSettings: unknown): HandoffSettings {
 export function toggleEnabled(settings: HandoffSettings, enabled: boolean): HandoffSettings {
   return { ...settings, enabled };
 }
+
+/** Overlay the in-TUI classifier choice (prefs file) on settings.json. */
+export function withPrefs(settings: HandoffSettings, prefs: { classifierModel?: string }): HandoffSettings {
+  return prefs.classifierModel ? { ...settings, classifierModel: prefs.classifierModel } : settings;
+}

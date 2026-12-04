@@ -16,7 +16,7 @@ If this repo is already your `~/.pi/agent` tree, Pi discovers `index.ts` here au
 npm install --prefix ~/.pi/agent/extensions/pi-handoff
 ```
 
-Then `/reload` (or restart Pi). Type a rough prompt and press Enter. You should get a two-pane overlay, not an immediate model turn.
+Then `/reload` (or restart Pi). If no classifier key is set, the TUI asks once whether to set one now (Enter to set up, Esc to skip this session, `d` to stop asking). Type a rough prompt and press Enter. You should get a two-pane overlay, not an immediate model turn.
 
 Otherwise clone and install the package directory:
 
@@ -48,6 +48,14 @@ Skip rewriting for one prompt by prefixing `~`:
 ```text
 ~ just print the current model
 ```
+
+Set the classifier from inside Pi (no `export TYPESAFE_API_KEY` required):
+
+```text
+/better-auto setup
+```
+
+Pick a classifier, then paste its API key into the masked field. `/better-auto` shows which classifier is active and whether a key is set — never the key itself.
 
 Turn the intercept off for the session:
 
@@ -164,7 +172,7 @@ In `~/.pi/agent/settings.json` or the project's `.pi/settings.json`:
 |---|---|---|
 | `enabled` | `true` | Intercept ordinary prompts. |
 | `bypassPrefix` | `~` | Prompt text after this prefix is sent unchanged. |
-| `classifierModel` | first available classifier, else the session chat model, else keywords | `provider/id` of a pi-ai classifier. |
+| `classifierModel` | first available classifier, else the session chat model, else keywords | `provider/id` of a pi-ai classifier. `/better-auto setup` stores the same choice in `~/.pi/agent/handoff.json` and overrides this. |
 | `rewriteModel` | session model, or `better.model` if set | Chat model that writes the improved prompt. |
 | `timeoutMs` | `8000` | Route + rewrite deadline; then send the original. |
 | `minConfidence` | `0.45` | Below this, send the original. |
@@ -173,16 +181,36 @@ In `~/.pi/agent/settings.json` or the project's `.pi/settings.json`:
 | `cache` | `true` | Remember route+rewrite for identical prompts. |
 | `treePath` | bundled `config/tree.json` | Override tree file. |
 
-Session overrides: `/better-auto on` or `/better-auto off`. `/better-auto skip` skips the next prompt only. `/better-auto tree` prints the loaded graph.
+Session overrides: `/better-auto on` or `/better-auto off`. `/better-auto skip` skips the next prompt only. `/better-auto tree` prints the loaded graph. `/better-auto setup` (alias `/better-auto key`) picks the classifier and stores its API key.
 
-Classifier order: configured classifier → any signed-in pi-ai classifier (for example TypeSafe Jev via `TYPESAFE_API_KEY`) → a JSON choice asked of the session chat model → offline keywords. The last two exist so the extension still runs when you have no decision model.
+## Classifier key
+
+The classifier needs a provider API key. Set it from the Pi TUI — do not put it in `settings.json` or commit it.
+
+1. Run `/better-auto setup` (or `/better-auto key`).
+2. Choose a classifier (`typesafe/jev-latest` is always listed; other signed-in decision models appear too).
+3. If that provider already has a key, keep it or replace it. New keys are typed in a masked overlay (Enter saves, Esc cancels).
+4. The key is written to Pi's own credential file, `~/.pi/agent/auth.json`, in the same `{ "type": "api_key", "key": "…" }` shape `/login` uses, mode `0600`. The classifier name is saved in `~/.pi/agent/handoff.json` (no secrets). Both take effect immediately; no restart.
+
+On first session, if no classifier key is set, an overlay asks once:
+
+- **Enter** / **s** — run the same setup flow
+- **Esc** / **n** — skip for this session
+- **d** — don't ask again (`/better-auto setup` still works)
+
+`/better-auto` prints the active classifier and `key set` / `key not set`. It never prints the key.
+
+Environment variables such as `TYPESAFE_API_KEY` still work if you prefer them; they override a stored key for that process. `/login` for the same provider also counts as a set key.
+
+Classifier order: configured classifier (from `/better-auto setup` or `handoff.classifierModel`) → any signed-in pi-ai classifier → a JSON choice asked of the session chat model → offline keywords. The last two exist so the extension still runs when you have no decision model.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
 | *(Enter)* | Automatic intercept. This is the product. |
-| `/better-auto` | Status. |
+| `/better-auto` | Status: on/off, active classifier, key set or not (never the key). |
+| `/better-auto setup` / `key` | Pick classifier provider/model and enter its API key (masked). Takes effect now. |
 | `/better-auto on` / `off` | Session toggle. |
 | `/better-auto skip` | Next prompt bypasses the tree. |
 | `/better-auto tree` | Print the loaded tree. |
@@ -202,7 +230,7 @@ npm test
 npm run typecheck
 ```
 
-Tests cover tree validation, switch routing (including a fake classifier), skip heuristics, timeouts, caching, and accept / reject / edit.
+Tests cover tree validation, switch routing (including a fake classifier), skip heuristics, timeouts, caching, accept / reject / edit, credential storage (never leaking the key), masked input, and first-run setup.
 
 ## Credits
 
