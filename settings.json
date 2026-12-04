@@ -7,23 +7,20 @@
   ],
   "hideThinkingBlock": false,
   "defaultThinkingLevel": "xhigh",
-  "theme": "light",
+  "theme": "modern-dark",
   "collapseChangelog": true,
   "enabledModels": [
     "openai-codex-2/gpt-6-luna",
     "claude-bridge/claude-opus-5-5",
-    "cerebras/gpt-oss-120b",
-    "cerebras/qwen-3.8-27b",
-    "gx10-cyberfrost/CYBER-FROST-3.8-EXL3-SAGE-3.87bpw",
     "openai-codex/gpt-6.1-terra",
     "openai-codex-2/gpt-6.1-terra",
-    "grok-cli/grok-4.6",
-    "grok-cli/grok-composer-2.5-fast",
-    "openai-codex/gpt-6.2-sol",
+    "opencode-go/deepseek-v4.1-flash",
+    "openai-codex/gpt-6.1-sol",
+    "openai-codex-2/gpt-6.1-sol",
     "openai-codex/gpt-6.2-astra",
     "openai-codex-2/gpt-6.2-astra",
-    "openai-codex-2/gpt-6.2-sol",
-    "modal-inkling/inkling-2-mini"
+    "openai-codex-3/gpt-6.1-sol",
+    "openai-codex-3/gpt-6.1-terra"
   ],
   "quietStartup": false,
   "doubleEscapeAction": "tree",
@@ -41,6 +38,7 @@
     "git:github.com/dmmulroy/pi-web-tools",
     "npm:pi-better",
     "npm:@howaboua/pi-codex-conversion"
+    "git:github.com/dmmulroy/rex-sdk@43fe9ba3028ce687b66e451a9549f8262abf92b9"
   ],
   "modelThinkingLevels": {
     "openai-codex/gpt-5.6-sol": "high",
