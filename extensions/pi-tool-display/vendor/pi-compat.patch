@@ -1,0 +1,276 @@
+diff --git c/.gitignore i/.gitignore
+index 7909dbf..a2e341a 100644
+--- c/.gitignore
++++ i/.gitignore
+@@ -3,5 +3,4 @@ node_modules/
+ .DS_Store
+ dist/
+ coverage/
+-config.json
+ *.tmp
+diff --git c/src/extension-lifecycle.ts i/src/extension-lifecycle.ts
+index 6157803..ccb1199 100644
+--- c/src/extension-lifecycle.ts
++++ i/src/extension-lifecycle.ts
+@@ -1,14 +1,11 @@
+ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+ 
+ /**
+- * Register a session_shutdown handler that runs cleanup only when the
+- * session is shutting down for a reload. Centralizes the reload-detection
+- * check shared by extension registration modules.
++ * Every session shutdown tears down the runtime in current Pi, not just
++ * /reload. Restore shared prototypes and registration guards on all exits.
+  */
+ export function onReloadShutdown(pi: ExtensionAPI, cleanup: () => void): void {
+-  pi.on("session_shutdown", async (event: { reason?: string }) => {
+-    if (event?.reason === "reload") {
+-      cleanup();
+-    }
++  pi.on("session_shutdown", async () => {
++    cleanup();
+   });
+ }
+diff --git c/src/index.ts i/src/index.ts
+index 3194dfa..008c660 100644
+--- c/src/index.ts
++++ i/src/index.ts
+@@ -40,10 +40,9 @@ export default function toolDisplayExtension(pi: ExtensionAPI): void {
+ 
+   resetDisposed();
+ 
+-  pi.on("session_shutdown", (event: { reason: string }) => {
+-    if (event.reason === "reload") {
+-      disposeAll();
+-    }
++  // Modern Pi replaces the extension runtime on new/resume/fork as well.
++  pi.on("session_shutdown", () => {
++    disposeAll();
+   });
+ 
+   let config: ToolDisplayConfig = initial.config;
+diff --git c/src/pending-diff-preview.ts i/src/pending-diff-preview.ts
+index a3cf37b..a6a683f 100644
+--- c/src/pending-diff-preview.ts
++++ i/src/pending-diff-preview.ts
+@@ -83,7 +83,9 @@ function resolveWorkspaceReadPath(cwd: string, rawPath: string): { resolvedPath:
+   const workspacePath = safeRealpath(cwd);
+   const resolvedPath = resolvePreviewPath(cwd, rawPath);
+ 
+-  if (!isWithinWorkspace(workspacePath, resolvedPath)) {
++  // Compare lexical paths before resolving the target's symlinks below.
++  // macOS /tmp and symlinked checkouts need not equal realpath(cwd).
++  if (!isWithinWorkspace(resolve(cwd), resolvedPath) && !isWithinWorkspace(workspacePath, resolvedPath)) {
+     return {
+       resolvedPath,
+       error: "Preview unavailable because the target path is outside the current workspace.",
+diff --git c/src/user-message-box-patch.ts i/src/user-message-box-patch.ts
+index 20914b8..bcced86 100644
+--- c/src/user-message-box-patch.ts
++++ i/src/user-message-box-patch.ts
+@@ -1,4 +1,4 @@
+-export type UserMessageRenderFn = (width: number) => string[];
++export type UserMessageRenderFn = (width: number) => readonly string[];
+ 
+ const USER_MESSAGE_PATCH_OWNER = {};
+ 
+diff --git c/src/user-message-box-renderer.ts i/src/user-message-box-renderer.ts
+index dab725f..3809081 100644
+--- c/src/user-message-box-renderer.ts
++++ i/src/user-message-box-renderer.ts
+@@ -32,7 +32,7 @@ interface CachedUserMessageMarkdownRenderer {
+   text: string;
+   theme: unknown;
+   defaultTextStyle?: Record<string, unknown>;
+-  renderer: { render(width: number): string[] };
++  renderer: { render(width: number): readonly string[] };
+   renderedWidth: number;
+   renderedLines: string[];
+ }
+@@ -146,7 +146,7 @@ function wrapContentLine(
+ 
+ function createMarkdownRenderer(
+   markdownState: UserMessageMarkdownState,
+-): { render(width: number): string[] } {
++): { render(width: number): readonly string[] } {
+   return new Markdown(
+     markdownState.text,
+     0,
+@@ -274,7 +274,7 @@ export function shouldBypassUserMessageMarkdownRebuild(
+ export function createUserMessageMarkdownLineRenderer(
+   buildRenderer: (
+     markdownState: UserMessageMarkdownState,
+-  ) => { render(width: number): string[] } = createMarkdownRenderer,
++  ) => { render(width: number): readonly string[] } = createMarkdownRenderer,
+ ): (
+   instance: object,
+   markdownState: UserMessageMarkdownState,
+@@ -295,7 +295,7 @@ export function createUserMessageMarkdownLineRenderer(
+     const renderer = canReuseRenderer && cached
+       ? cached.renderer
+       : buildRenderer(markdownState);
+-    const renderedLines = renderer.render(width);
++    const renderedLines = [...renderer.render(width)];
+ 
+     cache.set(instance, {
+       text: markdownState.text,
+@@ -316,7 +316,7 @@ const renderCachedUserMessageMarkdownLines =
+ function renderUserMessageBodyLines(
+   instance: unknown,
+   innerWidth: number,
+-  originalRender: (width: number) => string[],
++  originalRender: (width: number) => readonly string[],
+   markdownState: UserMessageMarkdownState | undefined,
+   originalBodyLineCache?: WeakMap<object, CachedUserMessageBodyLines>,
+ ): string[] {
+diff --git c/src/zellij-modal.ts i/src/zellij-modal.ts
+index d2199f6..819cee6 100644
+--- c/src/zellij-modal.ts
++++ i/src/zellij-modal.ts
+@@ -862,7 +862,7 @@ export class ZellijSettingsModal implements ZellijModalContentRenderer {
+ 	render(width: number): string[] {
+ 		const safeWidth = Math.max(1, width);
+ 		try {
+-			return this.container.render(safeWidth);
++			return [...this.container.render(safeWidth)];
+ 		} catch (error) {
+ 			const message = error instanceof Error ? error.message : String(error);
+ 			return [this.theme.fg("error", truncateToWidth(`Settings render error: ${message}`, safeWidth, "…"))];
+diff --git c/tests/active-backlog-red.test.ts i/tests/active-backlog-red.test.ts
+index 055d75b..cee61fe 100644
+--- c/tests/active-backlog-red.test.ts
++++ i/tests/active-backlog-red.test.ts
+@@ -21,7 +21,7 @@ const diffConfig = {
+ function renderInsideToolBox(component: Component, width: number): string[] {
+ 	const box = new Box(1, 1);
+ 	box.addChild(component);
+-	return box.render(width);
++	return [...box.render(width)];
+ }
+ 
+ function buildLargeUnifiedDiff(changeCount: number): string {
+diff --git c/tests/diff-renderer-ansi.test.ts i/tests/diff-renderer-ansi.test.ts
+index 6a9a998..d71fd5e 100644
+--- c/tests/diff-renderer-ansi.test.ts
++++ i/tests/diff-renderer-ansi.test.ts
+@@ -6,7 +6,7 @@ import { renderEditDiffResult } from "../src/diff-renderer.ts";
+ function renderRawInsideToolBox(component: Component, width: number): string[] {
+ 	const box = new Box(1, 1);
+ 	box.addChild(component);
+-	return box.render(width);
++	return [...box.render(width)];
+ }
+ 
+ function renderAddedLineWithTheme(theme: {
+diff --git c/tests/diff-renderer-edge.test.ts i/tests/diff-renderer-edge.test.ts
+index 6c04ba7..cbfb81c 100644
+--- c/tests/diff-renderer-edge.test.ts
++++ i/tests/diff-renderer-edge.test.ts
+@@ -30,7 +30,7 @@ const defaultConfig: Partial<ToolDisplayConfig> = {
+ function renderInsideToolBox(component: Component, width: number): string[] {
+ 	const box = new Box(1, 1);
+ 	box.addChild(component);
+-	return box.render(width);
++	return [...box.render(width)];
+ }
+ 
+ // ─── normalizeDiffRenderWidth extreme values ───────────────────────────────
+diff --git c/tests/diff-renderer-width.test.ts i/tests/diff-renderer-width.test.ts
+index 4baef08..9a279f7 100644
+--- c/tests/diff-renderer-width.test.ts
++++ i/tests/diff-renderer-width.test.ts
+@@ -58,14 +58,14 @@ function resolveInlineHighlightPalette(baseBg: RgbColor, addFg: RgbColor, remove
+ function renderInsideToolBox(component: Component, width: number): string[] {
+ 	const box = new Box(1, 1);
+ 	box.addChild(component);
+-	return box.render(width);
++	return [...box.render(width)];
+ }
+ 
+ function renderInsideThemedToolBox(component: Component, width: number, background: RgbColor): string[] {
+ 	const backgroundAnsi = rgbToBgAnsi(background);
+ 	const box = new Box(1, 1, (text: string) => `${backgroundAnsi}${text}\x1b[0m`);
+ 	box.addChild(component);
+-	return box.render(width);
++	return [...box.render(width)];
+ }
+ 
+ function assertLinesFitWidth(lines: string[], width: number): void {
+diff --git c/tests/local-compat.test.ts i/tests/local-compat.test.ts
+new file mode 100644
+index 0000000..eef5411
+--- /dev/null
++++ i/tests/local-compat.test.ts
+@@ -0,0 +1,59 @@
++import assert from "node:assert/strict";
++import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import test from "node:test";
++import { initTheme, UserMessageComponent, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
++import { visibleWidth } from "@earendil-works/pi-tui";
++import toolDisplayExtension from "../src/index.ts";
++import { disposeAll, getCleanupCount } from "../src/disposable.ts";
++import { readWorkspaceUtf8File } from "../src/pending-diff-preview.ts";
++
++initTheme("dark", false);
++
++for (const reason of ["reload", "new", "resume", "fork", "quit"]) {
++  test(`session shutdown (${reason}) restores shared UI patches and disposes resources`, async () => {
++    disposeAll();
++    const originalRender = UserMessageComponent.prototype.render;
++    const handlers: Array<(event: unknown) => unknown> = [];
++    const api = {
++      on(event: string, handler: (event: unknown) => unknown) {
++        if (event === "session_shutdown") handlers.push(handler);
++      },
++      registerTool() {},
++      registerCommand() {},
++      getAllTools() { return []; },
++    } as unknown as ExtensionAPI;
++    toolDisplayExtension(api);
++    try {
++      assert.notEqual(UserMessageComponent.prototype.render, originalRender);
++      const message = new UserMessageComponent("**Hello** 漢字🙂\n\n```ts\nconst answer = 42;\n```");
++      for (const width of [8, 20, 80, 120]) {
++        for (const line of message.render(width)) assert.ok(visibleWidth(line) <= width);
++      }
++    } finally {
++      for (const handler of handlers) await handler({ reason });
++    }
++    assert.equal(UserMessageComponent.prototype.render, originalRender);
++    assert.equal(getCleanupCount(), 0);
++  });
++}
++
++test("previews support symlinked workspaces without reading escaping targets", () => {
++  const root = realpathSync(mkdtempSync(join(tmpdir(), "tool-display-symlink-")));
++  try {
++    const workspace = join(root, "workspace");
++    const alias = join(root, "alias");
++    mkdirSync(workspace);
++    symlinkSync(workspace, alias, "dir");
++    writeFileSync(join(workspace, "inside.txt"), "inside");
++    writeFileSync(join(root, "outside.txt"), "outside");
++    symlinkSync(join(root, "outside.txt"), join(workspace, "escape.txt"));
++    assert.equal(readWorkspaceUtf8File(alias, "inside.txt").content, "inside");
++    assert.equal(readWorkspaceUtf8File(alias, join(alias, "inside.txt")).content, "inside");
++    assert.equal(readWorkspaceUtf8File(alias, "escape.txt").content, undefined);
++    assert.equal(readWorkspaceUtf8File(alias, "../outside.txt").content, undefined);
++  } finally {
++    rmSync(root, { recursive: true, force: true });
++  }
++});
+diff --git c/tests/tool-overrides-registration.test.ts i/tests/tool-overrides-registration.test.ts
+index f870f4d..f1211eb 100644
+--- c/tests/tool-overrides-registration.test.ts
++++ i/tests/tool-overrides-registration.test.ts
+@@ -125,7 +125,7 @@ test("registerToolDisplayOverrides copies built-in prompt metadata onto overridd
+ 	assert.equal(byName.get("grep")?.promptGuidelines, undefined);
+ 	assert.equal(byName.get("find")?.promptGuidelines, undefined);
+ 	assert.equal(byName.get("ls")?.promptGuidelines, undefined);
+-	assert.equal(byName.get("bash")?.promptGuidelines, undefined);
++	assert.deepEqual(byName.get("bash")?.promptGuidelines, (builtInTools.bash as unknown as RegisteredToolLike).promptGuidelines);
+ });
+ 
+ test("registerToolDisplayOverrides registers built-in display renderers during extension load for pre-bind history rendering", () => {

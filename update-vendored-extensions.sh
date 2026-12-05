@@ -45,6 +45,8 @@ SSWEENS_REF="main"
 SSWEENS_PACKAGES=(
 	pi-multi-pass
 )
+TOOL_DISPLAY_REPO="https://github.com/nicobailon/pi-tool-display.git"
+TOOL_DISPLAY_REF="fca8c858a0989b63eba18ab935f3d8ed78354c3a"
 
 usage() {
 	printf 'Usage: %s [--dry-run]\n' "$(basename "$0")"
@@ -83,6 +85,7 @@ targets+=("extensions/inspect-diagnostics")
 for package in "${SSWEENS_PACKAGES[@]}"; do
 	targets+=("extensions/$package")
 done
+targets+=("extensions/pi-tool-display")
 
 if [[ "$dry_run" == false ]]; then
 	changes="$(git -C "$repo_root" status --short -- "${targets[@]}")"
@@ -101,12 +104,19 @@ git clone --quiet --depth 1 --branch "$NO_ANSI_REF" "$NO_ANSI_REPO" "$temp_dir/n
 git clone --quiet --depth 1 --branch "$RICHARD_REF" "$RICHARD_REPO" "$temp_dir/richard"
 git clone --quiet --depth 1 --branch "$LOVELY_REF" "$LOVELY_REPO" "$temp_dir/lovely"
 git clone --quiet --depth 1 --branch "$SSWEENS_REF" "$SSWEENS_REPO" "$temp_dir/ssweens"
+git init --quiet "$temp_dir/tool-display"
+git -C "$temp_dir/tool-display" fetch --quiet --depth 1 "$TOOL_DISPLAY_REPO" "$TOOL_DISPLAY_REF"
+git -C "$temp_dir/tool-display" checkout --quiet --detach FETCH_HEAD
+# Validate and apply the local Pi/macOS fixes before updating any vendor trees.
+git -C "$temp_dir/tool-display" apply --check "$repo_root/extensions/pi-tool-display/vendor/pi-compat.patch"
+git -C "$temp_dir/tool-display" apply "$repo_root/extensions/pi-tool-display/vendor/pi-compat.patch"
 angristan_commit="$(git -C "$temp_dir/angristan" rev-parse --short HEAD)"
 kaush_commit="$(git -C "$temp_dir/kaush" rev-parse --short HEAD)"
 no_ansi_commit="$(git -C "$temp_dir/no-ansi" rev-parse --short HEAD)"
 richard_commit="$(git -C "$temp_dir/richard" rev-parse --short HEAD)"
 lovely_commit="$(git -C "$temp_dir/lovely" rev-parse --short HEAD)"
 ssweens_commit="$(git -C "$temp_dir/ssweens" rev-parse --short HEAD)"
+tool_display_commit="$(git -C "$temp_dir/tool-display" rev-parse --short HEAD)"
 
 for extension in "${ANGRISTAN_EXTENSIONS[@]}"; do
 	source_dir="$temp_dir/angristan/extensions/$extension"
@@ -212,6 +222,12 @@ for package in "${SSWEENS_PACKAGES[@]}"; do
 		"$temp_dir/ssweens/$package/" \
 		"$repo_root/extensions/$package/"
 done
+
+printf '\n%s@%s\n\n[pi-tool-display]\n' "$TOOL_DISPLAY_REPO" "$tool_display_commit"
+rsync "${rsync_args[@]}" \
+	--exclude .git --exclude config.json --exclude VENDORED.md --exclude vendor \
+	"$temp_dir/tool-display/" \
+	"$repo_root/extensions/pi-tool-display/"
 
 if [[ "$dry_run" == false ]]; then
 	printf '\nUpdated files:\n'
