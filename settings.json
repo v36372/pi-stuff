@@ -16,7 +16,7 @@
     "openai-codex-2/gpt-6.1-sol",
     "openai-codex-3/gpt-6.1-sol",
     "openai-codex-3/gpt-6.1-terra",
-    "openai-codex/gpt-6.2-astra"
+    "openai-codex/gpt-6-astra"
   ],
   "quietStartup": false,
   "doubleEscapeAction": "tree",
@@ -32,7 +32,7 @@
     "git:github.com/dmmulroy/rex-sdk@43fe9ba3028ce687b66e451a9549f8262abf92b9",
     "npm:pi-autoresearch",
     "npm:pi-better",
-    "git:github.com/v36372/pi-cursor"
+    "npm:@plannotator/pi-extension@0.29.18"
   ],
   "modelThinkingLevels": {
     "openai-codex/gpt-5.6-sol": "high",
@@ -43,9 +43,10 @@
   },
   "extensionChangelogVersions": {
     "{\"source\":\"https://github.com/joelhooks/pi-claude-bridge\",\"scope\":\"user\"}": "0.9.3",
-    "{\"source\":\"npm:@howaboua/pi-codex-conversion\",\"scope\":\"user\"}": "5.1.3",
+    "{\"source\":\"npm:@howaboua/pi-codex-conversion\",\"scope\":\"user\"}": "5.2.0",
     "{\"source\":\"npm:pi-autoresearch\",\"scope\":\"user\"}": "2.4.0",
     "{\"source\":\"npm:pi-better\",\"scope\":\"user\"}": "0.2.0",
-    "{\"source\":\"npm:@rahularya01/pi-cursor\",\"scope\":\"user\"}": "1.4.39"
+    "{\"source\":\"npm:@rahularya01/pi-cursor\",\"scope\":\"user\"}": "1.4.39",
+    "{\"source\":\"git:github.com/v36372/pi-cursor\",\"scope\":\"user\"}": "1.4.39"
   }
 }
