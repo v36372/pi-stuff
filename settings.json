@@ -1,8 +1,10 @@
 {
-  "lastChangelogVersion": "1.8.0",
+  "lastChangelogVersion": "1.10.0",
   "defaultProvider": "openai-codex-2",
   "defaultModel": "gpt-6.1-sol",
-  "defaultTools": ["+codemode"],
+  "defaultTools": [
+    "+codemode"
+  ],
   "hideThinkingBlock": false,
   "defaultThinkingLevel": "xhigh",
   "theme": "modern-dark",
@@ -16,12 +18,16 @@
     "openai-codex-2/gpt-6.1-sol",
     "openai-codex-3/gpt-6.1-sol",
     "openai-codex-3/gpt-6.1-terra",
-    "openai-codex/gpt-6-astra"
+    "openai-codex/gpt-6.3-astra",
+    "openai-codex-2/gpt-6.3-astra",
+    "openai-codex-3/gpt-6.3-astra"
   ],
   "quietStartup": false,
   "doubleEscapeAction": "tree",
   "treeFilterMode": "no-tools",
-  "extensions": ["-extensions/exedev/index.ts"],
+  "extensions": [
+    "-extensions/exedev/index.ts"
+  ],
   "skills": [],
   "enableInstallTelemetry": false,
   "packages": [
