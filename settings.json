@@ -2,37 +2,40 @@
   "lastChangelogVersion": "1.10.0",
   "defaultProvider": "openai-codex-2",
   "defaultModel": "gpt-6.1-sol",
-  "defaultTools": [
-    "+codemode"
+  "defaultTools": ["+codemode"],
+  "hideThinkingBlock": false,
+  "defaultThinkingLevel": "xhigh",
+  "theme": "modern-dark",
+  "collapseChangelog": true,
+  "enabledModels": [
+    "openai-codex/gpt-6.1-terra",
+    "openai-codex-2/gpt-6.1-terra",
+    "openai-codex/gpt-6.1-sol",
+    "openai-codex-2/gpt-6.1-sol",
+    "openai-codex-3/gpt-6.1-sol",
+    "openai-codex-3/gpt-6.1-terra",
+    "openai-codex/gpt-6.3-astra",
+    "openai-codex-2/gpt-6.3-astra",
+    "openai-codex-3/gpt-6.3-astra",
+    "iac-cloudflare/gemini/google-ai-studio/gemini-4-neon",
+    "iac-cloudflare/gemini/google-ai-studio/gemini-4-neon-20261118",
+    "iac-cloudflare/qwen/qwen4-35b-a3b",
+    "iac-cloudflare/morph/morph-qwen4-35b-a3b"
   ],
   "quietStartup": false,
   "doubleEscapeAction": "tree",
   "treeFilterMode": "no-tools",
-  "extensions": [
-    "-extensions/exedev/index.ts"
-  ],
   "skills": [],
   "enableInstallTelemetry": false,
   "packages": [
     "https://github.com/joelhooks/pi-claude-bridge",
     "https://github.com/hjanuschka/pi-multi-pass",
     "git:github.com/johnlindquist/pi-emphasis",
-    "npm:@ff-labs/pi-fff",
     "git:github.com/dmmulroy/pi-web-tools",
     "npm:@howaboua/pi-codex-conversion"
   ],
-  "modelThinkingLevels": {
-    "openai-codex/gpt-5.6-sol": "high",
-    "openai-codex/gpt-6-luna": "high",
-    "claude-bridge/claude-opus-5-5": "max",
-    "openai-codex/gpt-6.1-sol": "high"
-  },
   "extensionChangelogVersions": {
     "{\"source\":\"https://github.com/joelhooks/pi-claude-bridge\",\"scope\":\"user\"}": "0.9.3",
-    "{\"source\":\"npm:@howaboua/pi-codex-conversion\",\"scope\":\"user\"}": "5.4.2",
-    "{\"source\":\"npm:pi-autoresearch\",\"scope\":\"user\"}": "2.4.0",
-    "{\"source\":\"npm:pi-better\",\"scope\":\"user\"}": "0.2.0",
-    "{\"source\":\"npm:@rahularya01/pi-cursor\",\"scope\":\"user\"}": "1.4.39",
-    "{\"source\":\"git:github.com/v36372/pi-cursor\",\"scope\":\"user\"}": "1.4.39"
+    "{\"source\":\"npm:@howaboua/pi-codex-conversion\",\"scope\":\"user\"}": "5.4.2"
   }
 }
