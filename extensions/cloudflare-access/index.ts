@@ -6,15 +6,8 @@ import { join } from "node:path";
 import { accessRequest, parseOrigin, tokenExpiry } from "./gateway.ts";
 import { getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-const routes = [
-  ["mistralai/mistral-nemo", "Mistral Nemo (OpenRouter)", "/openrouter/v1"],
-  ["openai/gpt-4.1-mini", "GPT-4.1 Mini (OpenRouter)", "/openrouter/v1"],
-  ["qwen/qwen4-35b-a3b", "Qwen4 35B (Hermes)", "/custom-iac-hermes/v1"],
-  ["deepseek/deepseek-v4.1-flash-eco", "DeepSeek V4.1 Flash Eco", "/custom-iac-opengateway/v1"],
-  ["morph-glm53-744b", "GLM 5.3 (Morph)", "/custom-iac-morphllm/v1"],
-  ["google-ai-studio/gemini-3.8-flash", "Gemini 3.8 Flash", "/compat"],
-  ["google-ai-studio/gemini-3.1-flash-lite", "Gemini 3.1 Flash Lite", "/compat"],
-] as const;
+import { readState, save, selected, sources, type Entry } from "./catalog.ts";
+import { picker } from "./picker.ts";
 
 async function login(origin: string, { onProgress, signal }: OAuthLoginCallbacks) {
   onProgress?.("Complete Cloudflare Access sign-in in your browser.");
@@ -40,6 +33,24 @@ export default function (pi: ExtensionAPI) {
     throw new Error("Cannot read cloudflare-access.json");
   }
   const origin = parseOrigin(config);
+  const path = join(getAgentDir(), "cloudflare-access-models.json");
+  const previous = readState(path);
+  const models = selected(previous, origin);
+  pi.registerCommand("cloudflare-models", {
+    description: "Search, refresh and select Cloudflare gateway models",
+    async handler(_, ctx) {
+      if (!ctx.hasUI) return;
+      const choices = await ctx.ui.custom<Entry[] | undefined>((tui, _theme, _keys, done) =>
+        picker(models, origin, () => ctx.modelRegistry.getApiKeyForProvider("iac-cloudflare"), () => tui.requestRender(), done));
+      if (!choices) return;
+      try { save(path, previous, origin, choices); }
+      catch {
+        ctx.ui.notify("Could not save. Check file permissions or /reload if another session changed the selection.", "error");
+        return;
+      }
+      await ctx.reload();
+    },
+  });
   pi.registerProvider("iac-cloudflare", {
     name: "Cloudflare Access (iac)",
     baseUrl: origin,
@@ -52,19 +63,19 @@ export default function (pi: ExtensionAPI) {
       },
       async refreshToken() { throw new Error("Cloudflare Access expired. Run /login again."); },
     },
-    models: routes.map(([id, name, path]) => ({
-      id, name, baseUrl: origin + path, input: ["text"], reasoning: false,
+    models: models.map(({ id, name, source }) => ({
+      id, name, baseUrl: origin + sources[source], input: ["text"], reasoning: false,
       // Conservative client limits; Pi cost estimates are not configured.
       contextWindow: 32768, maxTokens: 4096,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     })),
     streamSimple(model, context, options) {
-      const route = routes.find(([id]) => id === model.id);
+      const route = models.find(row => row.id === model.id);
       if (!route || !options?.apiKey) throw new Error("Select a gateway model and run /login.");
-      const path = route[2];
+      const path = sources[route.source];
       const access = options.apiKey;
       return openAICompletionsApi().streamSimple({
-        ...model, api: "openai-completions", baseUrl: origin + path,
+        ...model, id: route.wire, api: "openai-completions", baseUrl: origin + path,
         compat: { supportsStore: false, maxTokensField: "max_tokens" },
       }, context, {
         ...options, apiKey: "access-managed",

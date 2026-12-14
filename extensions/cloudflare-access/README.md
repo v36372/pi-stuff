@@ -1,6 +1,6 @@
 # Cloudflare Access for Pi
 
-Direct laptop access to a BYOK gateway. No exe.dev dependency, runtime discovery or upstream API keys. Tested with Pi 1.10.0.
+Direct laptop access to a BYOK gateway. No exe.dev dependency, startup discovery or upstream API keys. Tested with Pi 1.10.0.
 
 1. Install cloudflared on PATH and make sure a desktop browser is available.
 2. If not already using this repo as your Pi agent directory, run
@@ -14,6 +14,13 @@ Direct laptop access to a BYOK gateway. No exe.dev dependency, runtime discovery
 
 Pi stores the session in auth.json. Protect it and cloudflared's own cache. Use /login again after expiry or changing origins. /logout removes Pi's credential, not the browser session.
 
-Edit routes in index.ts to change the static chat models and gateway paths. Gemini chat uses the chat BYOK alias; native routes use default. Listing does not guarantee billing or access. Token limits are conservative local settings, and zero cost metadata means unpriced rather than free.
+## /cloudflare-models
+
+Type to search by provider or model, Ctrl+U to clear, arrows to move and Space to toggle.
+Ctrl+S saves at least one checked model to cloudflare-access-models.json in the active Pi agent directory and reloads Pi. Esc discards changes. Only this provider is filtered; Pi's scoped models are independent.
+
+Ctrl+R optionally queries the five gateway lists using your Access session. Newly found models start unchecked. Failed lists do not remove saved choices. Only selected additions persist; refresh to rediscover others. The seven bundled models always remain available in the checklist. Delete the selection file and /reload to reset.
+
+Gemini chat uses the chat BYOK alias; native routes use default. A listing does not guarantee chat support, billing or access. Token limits are conservative local settings, and zero cost metadata means unpriced rather than free.
 
 Run npm test with Node 22.13+.
