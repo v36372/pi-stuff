@@ -49,7 +49,7 @@
   },
   "extensionChangelogVersions": {
     "{\"source\":\"https://github.com/joelhooks/pi-claude-bridge\",\"scope\":\"user\"}": "0.9.3",
-    "{\"source\":\"npm:@howaboua/pi-codex-conversion\",\"scope\":\"user\"}": "5.2.0",
+    "{\"source\":\"npm:@howaboua/pi-codex-conversion\",\"scope\":\"user\"}": "5.4.1",
     "{\"source\":\"npm:pi-autoresearch\",\"scope\":\"user\"}": "2.4.0",
     "{\"source\":\"npm:pi-better\",\"scope\":\"user\"}": "0.2.0",
     "{\"source\":\"npm:@rahularya01/pi-cursor\",\"scope\":\"user\"}": "1.4.39",
