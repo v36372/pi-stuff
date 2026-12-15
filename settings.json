@@ -2,9 +2,7 @@
   "lastChangelogVersion": "1.10.0",
   "defaultProvider": "openai-codex-2",
   "defaultModel": "gpt-6.1-sol",
-  "defaultTools": [
-    "+codemode"
-  ],
+  "defaultTools": ["+codemode"],
   "quietStartup": false,
   "doubleEscapeAction": "tree",
   "treeFilterMode": "no-tools",
@@ -14,10 +12,10 @@
   "packages": [
     "https://github.com/joelhooks/pi-claude-bridge",
     "https://github.com/hjanuschka/pi-multi-pass",
-    "git:github.com/johnlindquist/pi-emphasis"
+    "git:github.com/johnlindquist/pi-emphasis",
     "npm:@ff-labs/pi-fff",
     "git:github.com/dmmulroy/pi-web-tools",
-    "npm:@howaboua/pi-codex-conversion",
+    "npm:@howaboua/pi-codex-conversion"
     // "git:github.com/dmmulroy/rex-sdk@43fe9ba3028ce687b66e451a9549f8262abf92b9"
   ],
   "modelThinkingLevels": {
