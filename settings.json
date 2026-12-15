@@ -5,15 +5,6 @@
   "defaultTools": [
     "+codemode"
   ],
-  "hideThinkingBlock": false,
-  "defaultThinkingLevel": "xhigh",
-  "theme": "modern-dark",
-  "collapseChangelog": true,
-  "enabledModels": [
-    "openai-codex-2/gpt-6-luna",
-    "claude-bridge/claude-opus-5-5",
-    "openai-codex/gpt-6.1-terra",
-    "openai-codex-2/gpt-6.1-terra",
     "openai-codex/gpt-6.1-sol",
     "openai-codex-2/gpt-6.1-sol",
     "openai-codex-3/gpt-6.1-sol",
@@ -25,28 +16,23 @@
   "quietStartup": false,
   "doubleEscapeAction": "tree",
   "treeFilterMode": "no-tools",
-  "extensions": [
-    "-extensions/exedev/index.ts"
-  ],
+  "extensions": ["-extensions/exedev/index.ts"],
   "skills": [],
   "enableInstallTelemetry": false,
   "packages": [
     "https://github.com/joelhooks/pi-claude-bridge",
     "https://github.com/hjanuschka/pi-multi-pass",
+    "git:github.com/johnlindquist/pi-emphasis"
+    "npm:@ff-labs/pi-fff",
     "git:github.com/dmmulroy/pi-web-tools",
     "npm:@howaboua/pi-codex-conversion",
-    "git:github.com/dmmulroy/rex-sdk@43fe9ba3028ce687b66e451a9549f8262abf92b9",
-    "npm:pi-autoresearch",
-    "npm:pi-better",
-    "npm:@plannotator/pi-extension@0.29.18",
-    "git:github.com/johnlindquist/pi-emphasis"
+    // "git:github.com/dmmulroy/rex-sdk@43fe9ba3028ce687b66e451a9549f8262abf92b9"
   ],
   "modelThinkingLevels": {
     "openai-codex/gpt-5.6-sol": "high",
     "openai-codex/gpt-6-luna": "high",
     "claude-bridge/claude-opus-5-5": "max",
-    "openai-codex/gpt-6.1-sol": "high",
-    "modal-inkling/inkling-2-mini": "low"
+    "openai-codex/gpt-6.1-sol": "high"
   },
   "extensionChangelogVersions": {
     "{\"source\":\"https://github.com/joelhooks/pi-claude-bridge\",\"scope\":\"user\"}": "0.9.3",
