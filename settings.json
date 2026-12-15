@@ -5,14 +5,6 @@
   "defaultTools": [
     "+codemode"
   ],
-    "openai-codex/gpt-6.1-sol",
-    "openai-codex-2/gpt-6.1-sol",
-    "openai-codex-3/gpt-6.1-sol",
-    "openai-codex-3/gpt-6.1-terra",
-    "openai-codex/gpt-6.3-astra",
-    "openai-codex-2/gpt-6.3-astra",
-    "openai-codex-3/gpt-6.3-astra"
-  ],
   "quietStartup": false,
   "doubleEscapeAction": "tree",
   "treeFilterMode": "no-tools",
