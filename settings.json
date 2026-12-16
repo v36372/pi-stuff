@@ -8,19 +8,14 @@
   "theme": "modern-dark",
   "collapseChangelog": true,
   "enabledModels": [
-    "openai-codex/gpt-6.1-terra",
-    "openai-codex-2/gpt-6.1-terra",
-    "openai-codex/gpt-6.1-sol",
-    "openai-codex-2/gpt-6.1-sol",
-    "openai-codex-3/gpt-6.1-sol",
-    "openai-codex-3/gpt-6.1-terra",
     "openai-codex/gpt-6.3-astra",
     "openai-codex-2/gpt-6.3-astra",
     "openai-codex-3/gpt-6.3-astra",
-    "iac-cloudflare/gemini/google-ai-studio/gemini-4-neon",
-    "iac-cloudflare/gemini/google-ai-studio/gemini-4-neon-20261118",
     "iac-cloudflare/qwen/qwen4-35b-a3b",
-    "iac-cloudflare/morph/morph-qwen4-35b-a3b"
+    "iac-cloudflare/morph/morph-qwen4-35b-a3b",
+    "iac-cloudflare/gemini/google-ai-studio/gemini-4-hydrogen-20261112",
+    "google/gemini-4-neon",
+    "grok-cli/grok-4.6"
   ],
   "quietStartup": false,
   "doubleEscapeAction": "tree",
@@ -32,10 +27,11 @@
     "https://github.com/hjanuschka/pi-multi-pass",
     "git:github.com/johnlindquist/pi-emphasis",
     "git:github.com/dmmulroy/pi-web-tools",
-    "npm:@howaboua/pi-codex-conversion"
-  ],
-  "extensionChangelogVersions": {
-    "{\"source\":\"https://github.com/joelhooks/pi-claude-bridge\",\"scope\":\"user\"}": "0.9.3",
-    "{\"source\":\"npm:@howaboua/pi-codex-conversion\",\"scope\":\"user\"}": "5.4.2"
-  }
+    "npm:@howaboua/pi-codex-conversion",
+    "git:github.com/dmmulroy/rex-sdk@43fe9ba3028ce687b66e451a9549f8262abf92b9",
+    "npm:pi-autoresearch",
+    "npm:pi-better",
+    "git:github.com/johnlindquist/pi-emphasis",
+    "npm:pi-grok-cli"
+  ]
 }

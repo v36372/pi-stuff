@@ -3,7 +3,7 @@ import test from "node:test";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { defaults, discover, readState, save, selected } from "./catalog.ts";
+import { defaults, discover, gatewayModelThinking, readState, save, selected } from "./catalog.ts";
 
 const origin = "https://example.org";
 test("saves only selected routes privately and rejects stale writes", t => {
@@ -16,6 +16,20 @@ test("saves only selected routes privately and rejects stale writes", t => {
   assert.deepEqual(selected(readState(file), origin), defaults.slice(1, 3));
   assert.throws(() => save(file, undefined, origin, defaults));
   assert.equal(selected(readState(file), "https://other.example.org").length, 7);
+});
+
+test("only Gemini 4 Neon and its dated snapshots enable thinking on the Gemini route", () => {
+  const neon = "google-ai-studio/gemini-4-neon";
+  for (const wire of [neon, "google-ai-studio/gemini-4-neon-20261118"]) {
+    assert.deepEqual(gatewayModelThinking("Gemini", wire), {
+      reasoning: true, thinkingLevelMap: { off: null, minimal: null, xhigh: "xhigh" },
+    });
+  }
+  assert.deepEqual(gatewayModelThinking("OpenRouter", neon), { reasoning: false });
+  assert.deepEqual(gatewayModelThinking("Gemini", neon + "-preview"), { reasoning: false });
+  for (const { source, wire } of defaults) {
+    assert.deepEqual(gatewayModelThinking(source, wire), { reasoning: false });
+  }
 });
 
 test("discovery isolates failed lists, qualifies shared IDs and limits compat to Gemini chat", async () => {

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { accessRequest, parseOrigin, tokenExpiry } from "./gateway.ts";
 import { getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-import { readState, save, selected, sources, type Entry } from "./catalog.ts";
+import { gatewayModelThinking, readState, save, selected, sources, type Entry } from "./catalog.ts";
 import { picker } from "./picker.ts";
 
 async function login(origin: string, { onProgress, signal }: OAuthLoginCallbacks) {
@@ -63,8 +63,9 @@ export default function (pi: ExtensionAPI) {
       },
       async refreshToken() { throw new Error("Cloudflare Access expired. Run /login again."); },
     },
-    models: models.map(({ id, name, source }) => ({
-      id, name, baseUrl: origin + sources[source], input: ["text"], reasoning: false,
+    models: models.map(({ id, name, source, wire }) => ({
+      id, name, baseUrl: origin + sources[source], input: ["text"],
+      ...gatewayModelThinking(source, wire),
       // Conservative client limits; Pi cost estimates are not configured.
       contextWindow: 32768, maxTokens: 4096,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },

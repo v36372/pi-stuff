@@ -22,6 +22,14 @@ export type Source = keyof typeof sources;
 export const providers = Object.keys(sources) as Source[];
 export type Entry = { id: string; wire: string; name: string; source: Source };
 
+/** Match Gemini 4 Neon thinking levels by gateway ID, before Pi's source prefix. */
+export function gatewayModelThinking(source: Source, wire: string) {
+  if (source === "Gemini" && /^google-ai-studio[/]gemini-4-neon(?:-[0-9]{8})?$/.test(wire)) {
+    return { reasoning: true, thinkingLevelMap: { off: null, minimal: null, xhigh: "xhigh" } };
+  }
+  return { reasoning: false };
+}
+
 function entry(source: Source, wire: string): Entry {
   const fixed = routes.find(([id, , path]) => path === sources[source] && wire === id);
   // Keep existing session IDs stable. Qualify additions to avoid cross-route collisions.

@@ -23,4 +23,6 @@ Ctrl+R optionally queries the five gateway lists using your Access session. Newl
 
 Gemini chat uses the chat BYOK alias; native routes use default. A listing does not guarantee chat support, billing or access. Token limits are conservative local settings, and zero cost metadata means unpriced rather than free.
 
+For Gemini 4 Neon and its dated snapshots, `/thinking` offers `low`, `medium`, `high`, and `xhigh`. Pi sends the selected level as `reasoning_effort` to `/compat/chat/completions`.
+
 Run npm test with Node 22.13+.
