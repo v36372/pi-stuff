@@ -1,21 +1,27 @@
 // Portions adapted from Shelley, Copyright 2026 Bold Software, Inc.
-// https://github.com/boldsoftware/shelley/tree/2925edc4d57f033a298b783843e448371c252d6b
+// https://github.com/boldsoftware/shelley/tree/f282d3873c04c7ad3a46745c78214cb81aa1cf3c
 // Licensed under Apache-2.0: https://www.apache.org/licenses/LICENSE-2.0
 // Translated Go algorithm and prompts to TypeScript; adapted storage, message
 // envelopes, IDs, lifecycle, and original-message retrieval to Pi's extension API.
 // Source: server/compact_in_place.go, server/inplace_compaction.go,
 // server/context_estimate.go, server/idle_compaction.go, server/idle_nudge_prompt.txt,
 // db/inplace_compaction.go, and claudetool/compact_in_place.go.
-import type { Message, ToolCall, Usage } from "@earendil-works/pi-ai";
+import type { Message, Usage } from "@earendil-works/pi-ai";
+import { estimateTokens, itemTokens } from "./compaction-tokens.ts";
+import {
+  collapseSplitPlan, isTrimmedOutput, itemCalls as calls, KEEP_RECENT, recentStart, selectionRows, splitsToolPair,
+} from "./compaction-rows.ts";
+export { estimateTokens, itemTokens, recentStart, calls, KEEP_RECENT };
+export { splitRows } from "./compaction-rows.ts";
 
 export const TOOL = "compact_in_place";
 export const RECORD = "shelley.compaction";
 export const NUDGE = "shelley.context-nudge";
-export const KEEP_RECENT = 20_000;
-export const MAX_COLLAPSE = 20_000;
+const TARGET_COLLAPSE = 20_000;
 export const NUDGE_AT = 200_000;
 export const NUDGE_STEP = 50_000;
-export const IDLE_MIN_TOKENS = 50_000;
+const IDLE_MIN_TOKENS = 50_000;
+const IDLE_MIN_GROWTH = 20_000;
 export type ConversationMessage = Exclude<Message, { role: "system" }>;
 export interface Item {
   from: string;
@@ -23,11 +29,12 @@ export interface Item {
   id: string;
   message: ConversationMessage;
   note?: string;
-  alone: boolean;
+  task?: boolean;
+  workspaceMove?: boolean;
   nudge?: boolean;
 }
 export interface Input {
-  action: "index" | "compact";
+  action: "index" | "compact" | "skip";
   trim?: string[];
   collapse?: { from: string; to: string; note: string }[];
 }
@@ -51,37 +58,21 @@ entry_id with read_compacted.
 
 Then call compact_in_place with action "compact": trim lists ids of rows whose
 tool outputs you no longer need; collapse lists {from, to, note} ranges of ids
-from the table. A range may not cover more than ~20k tokens unless it is a
-single row. Rows marked * are messages from the user or the parent and notes
-and summaries from earlier compactions: they carry the task and its rules, so a
-range may not cover one unless it is just that row.`;
+from the table. Aim for ranges of ~${TARGET_COLLAPSE / 1000}k tokens or less. This is a suggestion,
+not a hard limit: keep a larger coherent range together when useful.
+Never split an indivisible tool exchange. Trim unneeded outputs first.
+Leave rows without both start/end flags out of collapse. If they interrupt a
+range, use the auto-split plan and write fresh notes for the compact ranges.
+Rows marked * include messages from the user or the parent and notes
+and summaries from earlier compactions: they carry the task and its rules. A
+range may cover them, but its note must keep what of them still matters:
+requests, preferences, corrections, open questions.`;
 
 const bytes = (s: string) => Buffer.byteLength(s, "utf8");
 const blocks = (m: ConversationMessage) => typeof m.content === "string" ? [{ type: "text" as const, text: m.content }] : m.content;
-export const calls = (it: Item): ToolCall[] => it.message.role === "assistant" ? it.message.content.filter((b): b is ToolCall => b.type === "toolCall") : [];
 const isOutput = (it: Item) => it.message.role === "toolResult";
-const hasCalls = (it: Item) => calls(it).length > 0;
-
-// Shelley counts Go string bytes, not JavaScript UTF-16 code units.
-export function estimateTokens(message: ConversationMessage): number {
-  let chars = 0, images = 0;
-  for (const c of blocks(message)) {
-    switch (c.type) {
-      case "text": chars += bytes(c.text); break;
-      case "thinking": chars += bytes(c.thinking); break;
-      case "image": images++; break;
-      case "toolCall": chars += bytes(c.name) + bytes(JSON.stringify(c.arguments)); break;
-    }
-  }
-  return Math.ceil(chars / 4) + images * 1200;
-}
-export const itemTokens = (items: Item[]) => items.reduce((n, it) => n + estimateTokens(it.message), 0);
 export const noteText = (session: string, from: string, to: string, summary: string) => `[Messages compacted: session_id ${session} entry_id ${from}-${to}. Summary:]\n${summary}`;
 export const trimmedText = (session: string, id: string) => `[Tool output compacted: session_id ${session} entry_id ${id}]`;
-function isTrimmed(it: Item): boolean {
-  const c = blocks(it.message);
-  return isOutput(it) && c.length === 1 && c[0].type === "text" && /^\[Tool output compacted: session_id \S+ entry_id \S+\]$/.test(c[0].text);
-}
 
 export function evidence(items: Item[]): Pick<Compaction, "hiddenEntryIds" | "hiddenToolUseIds"> {
   const results = new Set(items.flatMap(it => it.message.role === "toolResult" ? [it.message.toolCallId] : []));
@@ -124,93 +115,59 @@ export function compactionView(history: Item[]): Item[] {
   });
 }
 
-export function recentStart(items: Item[], keep = KEEP_RECENT): number {
-  const cuts = items.flatMap((it, i) => isOutput(it) ? [] : [i]);
-  if (!cuts.length) return 0;
-  let cut = cuts[0], accumulated = 0;
-  for (let i = items.length - 1; i >= 0; i--) {
-    accumulated += estimateTokens(items[i].message);
-    if (accumulated >= keep) { cut = cuts.find(c => c >= i) ?? cuts[cuts.length - 1]; break; }
-  }
-  return cut;
+/** Exclude compaction receipts, nudges and protected recent messages from idle growth. */
+export function idleCompactionSize(history: Item[], charsPerToken: number, lastAttempt: number) {
+  const view = compactionView(history);
+  const recent = recentStart(view, KEEP_RECENT, charsPerToken);
+  const compactable = itemTokens(view.slice(0, recent), charsPerToken);
+  const eligible = itemTokens(view, charsPerToken) >= IDLE_MIN_TOKENS && compactable >= lastAttempt + IDLE_MIN_GROWTH;
+  return { compactable, eligible };
 }
 
-export function splitRows(items: Item[], recent: number): { rows: Item[][]; recentRow: number } {
-  const rows: Item[][] = [];
-  const group = (part: Item[]) => {
-    for (let i = 0; i < part.length; i++) {
-      const row = [part[i]];
-      // Pi persists one result per call; Shelley puts a parallel batch's results in one message.
-      if (hasCalls(part[i])) while (i + 1 < part.length && isOutput(part[i + 1])) row.push(part[++i]);
-      rows.push(row);
-    }
-  };
-  group(items.slice(0, recent));
-  const recentRow = rows.length;
-  group(items.slice(recent));
-  return { rows, recentRow };
-}
-const rowID = (row: Item[]) => row[0].id;
-const orphanOutput = (row: Item[]) => isOutput(row[0]);
-const orphanCall = (row: Item[]) => hasCalls(row[row.length - 1]);
-const rowTrims = (row: Item[]) => row.flatMap(it => it.message.role === "toolResult" && !isTrimmed(it) ? [{ entryId: it.from, toolUseId: it.message.toolCallId }] : []);
-function suggestRanges(rows: Item[][], alone: boolean[], i: number, j: number): string {
-  const ranges: string[] = [];
-  let start = -1;
-  for (let k = i; k <= j + 1; k++) {
-    if (k <= j && !alone[k]) { if (start < 0) start = k; }
-    else if (start >= 0) {
-      let end = k - 1;
-      while (start <= end && orphanOutput(rows[start])) start++;
-      while (start <= end && orphanCall(rows[end])) end--;
-      if (start <= end) ranges.push(rowID(rows[start]) + (start < end ? `-${rowID(rows[end])}` : ""));
-      start = -1;
-    }
-  }
-  return ranges.join(", ");
-}
-
-export function buildCompaction(history: Item[], input: Input, keep = KEEP_RECENT): Compaction {
+/** Validate the whole selection before returning a record; no partial retries. */
+export function buildCompaction(history: Item[], input: Input, keep = KEEP_RECENT, charsPerToken = 4): Compaction {
   const c: Compaction = { trims: [], squishes: [], hiddenEntryIds: [], hiddenToolUseIds: [] };
-  if (!input.trim?.length && !input.collapse?.length) throw new Error("nothing to compact: give trim and/or collapse");
+  if (input.action === "skip") {
+    if (input.trim?.length || input.collapse?.length) throw new Error("skip compacts nothing: leave out trim and collapse");
+    return c;
+  }
+  if (!input.trim?.length && !input.collapse?.length) throw new Error("nothing to compact: give trim and/or collapse, or skip");
   const items = compactionView(history);
-  const { rows, recentRow: recent } = splitRows(items, recentStart(items, keep));
-  const alone = rows.map(row => row.length === 1 && row[0].alone);
+  const { rows, recentRow: recent } = selectionRows(history, items, recentStart(items, keep, charsPerToken));
   const problems: string[] = [], trimmed: number[] = [];
   const spans: { i: number; j: number }[] = [];
-  const index = (id: string) => rows.findIndex(row => rowID(row) === id);
+  const index = (id: string) => rows.findIndex(row => row.id === id);
   for (const id of input.trim ?? []) {
     const r = index(id);
     let problem: string | undefined;
     if (r < 0) problem = "unknown id; use ids from the index";
-    else if (r >= recent) problem = "in the recent part, which is kept as is";
+    else if (r >= recent) problem = `in the recent part (from ${rows[recent].id} on), which is kept as is; select only indexed rows`;
     else if (trimmed.includes(r)) problem = "listed twice";
-    else if (!rows[r].some(isOutput)) problem = "has no tool output";
-    else if (!rowTrims(rows[r]).length) problem = "already trimmed";
+    else if (!rows[r].items.some(isOutput)) problem = "has no tool output";
+    else if (!rows[r].trims.length) problem = "already trimmed or protected";
     if (problem) problems.push(`trim ${id}: ${problem}`);
-    else { trimmed.push(r); c.trims.push(...rowTrims(rows[r])); }
+    else { trimmed.push(r); c.trims.push(...rows[r].trims); }
   }
   for (const col of input.collapse ?? []) {
     const i = index(col.from), j = index(col.to);
     const problem = (s: string) => problems.push(`collapse ${col.from}-${col.to}: ${s}`);
     if (i < 0 || j < 0) { problem("unknown id; use ids from the index"); continue; }
     if (j < i) { problem("from comes after to"); continue; }
-    if (j >= recent) { problem(`reaches into the recent part (from ${rowID(rows[recent])} on), which is kept as is`); continue; }
-    if (orphanOutput(rows[i])) { problem(`${rowID(rows[i])} is a tool output without its call; start the range after it`); continue; }
-    if (orphanCall(rows[j])) { problem(`${rowID(rows[j])} is a tool call without its output; end the range before it`); continue; }
-    if (spans.some(s => i <= s.j && s.i <= j)) { problem("overlaps another collapse"); continue; }
-    const k = alone.slice(i, j + 1).indexOf(true);
-    if (k >= 0 && j > i) {
-      const ranges = suggestRanges(rows, alone, i, j);
-      problem(`covers ${rowID(rows[i + k])}, which can only be collapsed on its own; ${ranges ? `collapse e.g. ${ranges} instead` : "collapse each of those rows on its own"}`);
+    const selected = rows.slice(i, j + 1);
+    const plan = collapseSplitPlan(selected);
+    if (plan) {
+      problem(j >= recent ? `reaches into the recent part (from ${rows[recent].id} on), which is kept as is; ${plan}`
+        : `contains rows that must stay out of collapse; ${plan}`);
       continue;
     }
+    if (spans.some(s => i <= s.j && s.i <= j)) { problem("overlaps another collapse"); continue; }
     spans.push({ i, j });
-    const tokens = itemTokens(rows.slice(i, j + 1).flat());
+    const tokens = selected.reduce((n, row) => n + itemTokens(row.items, charsPerToken), 0);
     if (!col.note.trim()) { problem("note is empty"); continue; }
-    if (tokens > MAX_COLLAPSE && j > i) { problem(`covers ~${tokens} tokens; at most ~${MAX_COLLAPSE} per collapse unless it is a single row, so split it`); continue; }
-    if (Math.ceil(bytes(col.note) / 4) >= tokens) { problem(`note is not shorter than the ~${tokens} tokens it replaces`); continue; }
-    c.squishes.push({ from: rows[i][0].from, to: rows[j][rows[j].length - 1].to, summary: col.note });
+    // Upstream compares notes at four bytes/token even for measured model tokenizers.
+    const noteTokens = Math.ceil(bytes(col.note) / 4);
+    if (noteTokens >= tokens) { problem(`note is not shorter than the ~${tokens} tokens it replaces (note ~${noteTokens} tokens)`); continue; }
+    c.squishes.push({ from: rows[i].items[0].from, to: rows[j].items.at(-1)!.to, summary: col.note });
   }
   if (problems.length === 1) throw new Error(`${problems[0]}. ${retryGuidance}`);
   if (problems.length > 1) throw new Error(`${problems.length} problems:\n- ${problems.join("\n- ")}\n\n${retryGuidance}`);
@@ -230,18 +187,19 @@ export function applyCompaction(items: Item[], c: Compaction, session: string, r
   for (const [n, s] of c.squishes.entries()) {
     const i = out.findIndex(it => it.from === s.from), j = out.findIndex(it => it.to === s.to);
     if (i < 0 || j < i) throw new Error(`squish: range ${s.from}-${s.to} does not align with messages in context`);
+    if (splitsToolPair(out, i, j)) throw new Error(`squish: range ${s.from}-${s.to} splits a tool call from its result`);
     if (isOutput(out[i])) throw new Error(`squish: range ${s.from}-${s.to} starts with a tool result whose tool use precedes it`);
-    if (hasCalls(out[j])) throw new Error(`squish: range ${s.from}-${s.to} ends with a tool use whose result follows it`);
+    if (calls(out[j]).length) throw new Error(`squish: range ${s.from}-${s.to} ends with a tool use whose result follows it`);
     out.splice(i, j - i + 1, {
-      from: s.from, to: s.to, id: `s${recordId}.${n}`, note: s.summary, alone: true,
+      from: s.from, to: s.to, id: `s${recordId}.${n}`, note: s.summary, task: true,
       message: { role: "user", content: [{ type: "text", text: noteText(session, s.from, s.to, s.summary) }], timestamp: out[i].message.timestamp },
     });
   }
   return hideItems(out, c.hiddenEntryIds, c.hiddenToolUseIds);
 }
 
-export function prepareRecord(history: Item[], input: Input, session: string, keep = KEEP_RECENT): Compaction {
-  const c = buildCompaction(history, input, keep);
+export function prepareRecord(history: Item[], input: Input, session: string, keep = KEEP_RECENT, charsPerToken = 4): Compaction {
+  const c = buildCompaction(history, input, keep, charsPerToken);
   Object.assign(c, evidence(applyCompaction(history, c, session, "preview")));
   applyCompaction(history, c, session, "preview");
   return c;
@@ -254,9 +212,9 @@ function quoteStart(s: string): string {
 function readableInput(input: Record<string, unknown>): string {
   return Object.entries(input).flatMap(([k, v]) => typeof v === "string" ? (v ? [v] : []) : typeof v === "number" || typeof v === "boolean" ? [`${k}=${v}`] : []).join(" ");
 }
-function describeRow(row: Item[], names: Map<string, string>): string {
+function describeRow(row: Item[], names: Map<string, string>, charsPerToken: number): string {
   if (row[0].note !== undefined) return `note ${quoteStart(row[0].note)}`;
-  const outputs = new Map(row.flatMap(it => it.message.role === "toolResult" ? [[it.message.toolCallId, isTrimmed(it) ? "→ trimmed" : `→ ${estimateTokens(it.message)}`] as const] : []));
+  const outputs = new Map(row.flatMap(it => it.message.role === "toolResult" ? [[it.message.toolCallId, isTrimmedOutput(it) ? "→ trimmed" : `→ ${estimateTokens(it.message, charsPerToken)}`] as const] : []));
   const called = new Set<string>(), parts: string[] = [];
   for (const it of row) {
     if (it.message.role === "toolResult") {
@@ -269,7 +227,7 @@ function describeRow(row: Item[], names: Map<string, string>): string {
         case "image": parts.push("image"); break;
         case "thinking": parts.push("thinking"); break;
         case "toolCall": {
-          names.set(c.id, c.name); called.add(c.id);
+          called.add(c.id);
           const input = readableInput(c.arguments);
           parts.push(`${c.name}${input ? ` ${quoteStart(input)}` : ""} ${outputs.get(c.id) ?? "→ no output"}`);
           break;
@@ -279,19 +237,67 @@ function describeRow(row: Item[], names: Map<string, string>): string {
   }
   return parts.join(", ");
 }
-export function compactIndex(history: Item[], keep = KEEP_RECENT): string {
-  const items = compactionView(history), recent = recentStart(items, keep);
-  let result = `## Index\n\n${items.length} messages, ~${itemTokens(items)} tokens.\n`;
-  if (!recent) return result + "All of it is recent, so nothing can be compacted yet.\n";
-  result += `The recent part, from ${items[recent].id} on (${items.length - recent} messages, ~${itemTokens(items.slice(recent))} tokens), is kept as is and not listed.\n\n${indexGuidance}\n\n`;
-  result += "One row per message, oldest first, except that a tool call and its outputs\nshare a row. id is the entry_id (of the call, for a shared row), or s<n>.<i>\nfor a note from an earlier compaction. tokens are estimated; `→ N` gives the\ntokens of a call's output, or says it is trimmed or missing.\n\n```\n";
-  const { rows, recentRow } = splitRows(items, recent), names = new Map<string, string>();
-  const table = [["id", "role", "tokens", "content"], ...rows.slice(0, recentRow).map(row => [
-    rowID(row), (row[0].note !== undefined ? "note" : row[0].message.role === "assistant" ? "assistant" : "user") + (row.length === 1 && row[0].alone ? "*" : ""),
-    String(itemTokens(row)), describeRow(row, names),
-  ])];
-  const widths = [0, 1, 2].map(i => Math.max(...table.map(row => row[i].length)));
-  return result + table.map(row => row.map((s, i) => i < 3 ? s.padEnd(widths[i] + 2) : s).join("")).join("\n") + "\n```\n";
+
+const allRecent = "All of it is recent, so nothing can be compacted yet.";
+
+// Only trust a nudge or the output of our own tool, never index-like prose in chat.
+function earlierIndexRecentPart(history: Item[]): string | undefined {
+  const results = new Set(evidence(history).hiddenToolUseIds);
+  for (let i = history.length - 1; i >= 0; i--) {
+    const it = history[i];
+    if (!it.nudge && !(it.message.role === "toolResult" && results.has(it.message.toolCallId))) continue;
+    for (const c of blocks(it.message)) {
+      if (c.type !== "text") continue;
+      // Pre-upgrade indexes used different row IDs, no selection flags and a hard cap.
+      if (/^## Index\n\n\d+ messages, ~\d+ tokens\./m.test(c.text)) return;
+      const match = /^The recent part, from (\S+) on /m.exec(c.text);
+      if (match) return match[1];
+      if (c.text.includes(`\n${allRecent}\n`)) return "";
+    }
+  }
+}
+
+/** List only newly eligible rows while a previous index remains in the projected context. */
+export function compactIndex(history: Item[], keep = KEEP_RECENT, charsPerToken = 4, overhead = 0): string {
+  const items = compactionView(history), recent = recentStart(items, keep, charsPerToken);
+  const { rows, recentRow } = selectionRows(history, items, recent);
+  const earlier = earlierIndexRecentPart(history);
+  const listed = earlier === "" ? 0 : rows.findIndex(row => row.id === earlier);
+  const update = listed >= 0;
+  const total = itemTokens(items, charsPerToken);
+  let result = update ? "## Index update\n\n" : "## Index\n\n";
+  result += `The context is ~${overhead + total} tokens: ~${overhead} of system prompt and tools, and ${items.length} messages of ~${total} tokens.\n`;
+  if (!recent) return result + `${allRecent}\n`;
+  result += `The recent part, from ${rows[recentRow].id} on (${items.length - recent} messages, ~${itemTokens(items.slice(recent), charsPerToken)} tokens), is kept as is and not listed.\n`;
+  const last = rows.findLast(row => row.collapsible);
+  result += last ? `The last collapsible row is ${last.id}; do not select the protected recent rows.\n\n`
+    : "No older rows can be collapsed; outputs marked trim can still be trimmed.\n\n";
+  if (update && listed >= recentRow) return result + "The latest index above still applies; no rows have left the recent part since.\n";
+  if (update && earlier) {
+    result += "The latest index above still applies, with its guidance. These rows have left the recent part since:\n\n";
+  } else {
+    result += `${indexGuidance}\n\nOne row per message, oldest first, except that calls, their results, and
+intervening messages share one indivisible row. id is the entry_id
+(of the call, for an adjacent pair), first..last for a larger group, or s<n>.<i>
+for a note from an earlier compaction. tokens are estimated; → N gives the
+tokens of a call's output, or says it is trimmed or missing.
+select lists eligible range boundaries (start/end) and outputs to trim.
+Copy exact row IDs, not output entry IDs or IDs from before a compaction.
+Every row in a collapse range must be marked start,end; never cross a kept row.
+Only trim rows marked trim; already-trimmed outputs need no further work.\n\n`;
+  }
+  const shown = rows.slice(Math.max(0, listed), recentRow);
+  const names = new Map(items.flatMap(calls).map(call => [call.id, call.name]));
+  const table = [["id", "role", "tokens", "select", "content"], ...shown.map(({ id, items: row, collapsible, trims }) => {
+    const role = row[0].note !== undefined ? "note" : row[0].message.role === "assistant" ? "assistant" : "user";
+    const task = row.some(it => it.task ?? it.message.role === "user");
+    const flags = [collapsible && "start,end", trims.length > 0 && "trim"].filter(Boolean).join(",");
+    return [id, role + (task ? "*" : ""), String(itemTokens(row, charsPerToken)), flags || "-", describeRow(row, names, charsPerToken)];
+  })];
+  const widths = [0, 1, 2, 3].map(i => table.reduce((max, row) => Math.max(max, row[i].length), 0));
+  const body = table.map(row => row.map((s, i) => i < 4 ? s.padEnd(widths[i] + 2) : s).join("")).join("\n");
+  const plan = collapseSplitPlan(shown);
+  return result + "```\n" + body + "\n```\n" + (plan ? `\n${plan}\n` : "");
 }
 
 export function contextTokens(u: Usage): number { return u.input + u.output + u.cacheRead + u.cacheWrite; }
@@ -299,7 +305,11 @@ export class ContextNudger {
   level: number;
   tokens: number;
   readonly at: number;
-  constructor(at = NUDGE_AT, tokens = 0) { this.at = at; this.tokens = tokens; this.level = this.levelOf(tokens); }
+  constructor(at = NUDGE_AT, tokens = 0, thresholdChanged = false) {
+    this.at = at;
+    this.tokens = tokens;
+    this.level = thresholdChanged ? -1 : this.levelOf(tokens);
+  }
   private levelOf(n: number) { return n < this.at ? -1 : Math.floor((n - this.at) / NUDGE_STEP); }
   observe(u: Usage) { const n = contextTokens(u); if (n) this.tokens = n; }
   take(): string | undefined {

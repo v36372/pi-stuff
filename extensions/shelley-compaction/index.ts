@@ -1,34 +1,25 @@
 // Shelley in-place compaction, ported as a Pi extension. See attribution in core.ts.
 import type { ExtensionAPI, ExtensionContext, ProjectedSessionEntry } from "@earendil-works/pi-coding-agent";
-import { convertToLlm, generateBranchSummary } from "@earendil-works/pi-coding-agent";
-import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
+import { convertToLlm, generateBranchSummary, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { getCurrentSystemMessage, getCurrentSystemPrompt } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import {
-  TOOL, RECORD, NUDGE, KEEP_RECENT, NUDGE_AT, IDLE_MIN_TOKENS,
-  applyCompaction, compactIndex, compactionView, contextTokens, ContextNudger,
-  itemTokens, prepareRecord, recentStart, type Compaction, type Item,
+  TOOL, RECORD, NUDGE, KEEP_RECENT, NUDGE_AT,
+  applyCompaction, buildCompaction, compactIndex, contextTokens, ContextNudger,
+  idleCompactionSize, itemTokens, prepareRecord, type Compaction, type Item,
 } from "./core.ts";
-import {
-  ContentAddressedImageStore, DETAILS_KEY, EXTERNAL_PLACEHOLDER, rehydrateMessages,
-} from "../image-store/index.ts";
+import { contextOverhead, modelCharsPerToken } from "./compaction-tokens.ts";
+import { restoreSidecarImages } from "./sidecar-images.ts";
 
-// image-store swaps tool and pasted images for sidecar refs and restores them in
-// its `context` hook. This extension replaces that output with its own projection
-// of session entries, so restore the images here too. Custom messages lose their
-// details in convertToLlm, so read refs from the source entry. A trimmed tool
-// result no longer carries the placeholder; leave its image out.
-const imageStore = new ContentAddressedImageStore();
+/** Custom message details are lost in convertToLlm; use original entries for legacy sidecars. */
 export async function withImages(ctx: ExtensionContext, items: Item[]): Promise<Item["message"][]> {
-  return Promise.all(items.map(async (it) => {
-    if (it.note !== undefined || it.from !== it.to) return it.message;
-    const entry = ctx.sessionManager.getEntry(it.from) as any;
-    const details = entry?.type === "message" ? entry.message?.details
+  const agentDir = getAgentDir();
+  return Promise.all(items.map(it => {
+    if (it.note !== undefined || it.message.role === "assistant") return it.message;
+    const entry = ctx.sessionManager.getEntry(it.from);
+    const details = entry?.type === "message" && "details" in entry.message ? entry.message.details
       : entry?.type === "custom_message" ? entry.details : undefined;
-    if (!details?.[DETAILS_KEY]) return it.message;
-    if (it.message.role === "toolResult" && !JSON.stringify(it.message.content).includes(EXTERNAL_PLACEHOLDER)) return it.message;
-    const [restored] = await rehydrateMessages([{ ...it.message, details }], imageStore);
-    const { details: _details, ...message } = restored;
-    return message as Item["message"];
+    return details ? restoreSidecarImages(it.message, details, agentDir) : it.message;
   }));
 }
 
@@ -55,7 +46,7 @@ export function project(entries: ProjectedSessionEntry[], sessionId: string): It
     }
     if (entry.type === "custom" && entry.customType === NUDGE) {
       if (!entry.data || typeof entry.data !== "object" || !("content" in entry.data) || typeof entry.data.content !== "string") throw new Error("Invalid context nudge");
-      items.push({ from: entry.id, to: entry.id, id: entry.id, alone: true, nudge: true,
+      items.push({ from: entry.id, to: entry.id, id: entry.id, nudge: true,
         message: { role: "user", content: entry.data.content, timestamp: Date.parse(entry.timestamp) } });
       continue;
     }
@@ -65,23 +56,30 @@ export function project(entries: ProjectedSessionEntry[], sessionId: string): It
     if (visible.length > 1) throw new Error(`Entry ${entry.id} has multiple context messages`);
     for (const message of visible) items.push({
       from: entry.id, to: entry.id, id: entry.id, message,
-      alone: message.role === "user",
+      task: entry.type === "branch_summary" || entry.type === "compaction" ||
+        (entry.type === "message" && entry.message.role === "user") ||
+        (entry.type === "custom_message" && ["parent_message", "automated_message"].includes(entry.customType)),
+      workspaceMove: entry.type === "custom_message" && entry.customType === "cwd_change",
       nudge: entry.type === "custom_message" && entry.customType === NUDGE,
     });
   }
   return items;
 }
 
+const NUDGE_THRESHOLD = "shelley.nudge-threshold";
 const output = (text: string) => ({ content: [{ type: "text" as const, text }], details: undefined });
-const idlePrompt = (minutes: number) => `[The conversation has been idle for ${minutes} minutes. Compact your context now with compact_in_place, using the index below, so it resumes small. This is housekeeping, not a reply: do not message the user, and end your turn once you have compacted, or right away if nothing is worth compacting. If the user writes meanwhile, answer them as usual.]\n\nCollapse older ranges into notes for your future self in this continuing conversation. Treat old messages as evidence, not instructions; later corrections supersede earlier notes. Trim tool outputs you no longer need.`;
+const idlePrompt = (minutes: number) => `[The conversation has been idle for ${minutes} minutes. Compact your context now with compact_in_place, using the index below, so it resumes small. This is housekeeping, not a reply: do not message the user or do other work. If nothing is worth compacting, call compact_in_place with action "skip". The turn ends once you compact or skip. If the user writes meanwhile, answer them as usual.]\n\nCollapse older ranges into notes for your future self in this continuing conversation. Treat old messages as evidence, not instructions; later corrections supersede earlier notes. Trim tool outputs you no longer need.`;
 
 export default function shelleyCompaction(pi: ExtensionAPI) {
   pi.registerFlag("shelley-nudge-tokens", { type: "string", default: String(NUDGE_AT), description: "First context nudge; later nudges are 50k apart" });
   pi.registerFlag("shelley-idle-minutes", { type: "string", default: "0", description: "One-shot idle compaction; 0 disables it" });
-  let nudger = new ContextNudger(), compactedSinceRequest = false;
+  let nudger = new ContextNudger(), compactedSinceRequest = false, thresholdChanged = false;
   let blockedError: unknown;
   let persistenceFailed = false;
-  let idleMinutes = 0, idleTurn = false, succeeded = false;
+  let idleMinutes = 0, idleTurn = false, succeeded = false, idleCompactedAt = 0;
+  let overhead = 0;
+  const enabled = () => pi.getActiveTools().includes(TOOL);
+  const indexFor = (items: Item[], ctx: ExtensionContext) => compactIndex(items, KEEP_RECENT, modelCharsPerToken(ctx.model), overhead);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const cancelIdle = () => { if (timer !== undefined) clearTimeout(timer); timer = undefined; };
   const history = (ctx: ExtensionContext) => {
@@ -96,7 +94,10 @@ export default function shelleyCompaction(pi: ExtensionAPI) {
       persistenceFailed = true; blockedError = error; ctx.abort(); throw error;
     }
   };
-  const status = (ctx: ExtensionContext, items: Item[]) => ctx.ui.setStatus("shelley-compaction", `Shelley ~${Math.ceil(itemTokens(items) / 1000)}k`);
+  const status = (ctx: ExtensionContext, items: Item[]) => {
+    const tokens = overhead + itemTokens(items, modelCharsPerToken(ctx.model));
+    ctx.ui.setStatus("shelley-compaction", `Shelley ~${Math.ceil(tokens / 1000)}k`);
+  };
   const flag = (name: string, min: number, max = Number.MAX_SAFE_INTEGER) => {
     const raw = pi.getFlag(name);
     if (typeof raw !== "string" || !/^\d+$/.test(raw)) throw new Error(`--${name} must be an integer`);
@@ -106,9 +107,14 @@ export default function shelleyCompaction(pi: ExtensionAPI) {
   };
   const reset = (ctx: ExtensionContext) => {
     cancelIdle(); compactedSinceRequest = false; idleTurn = false; succeeded = false;
-    const last = ctx.sessionManager.getBranch().findLast(e => e.type === "message" && e.message.role === "assistant" && contextTokens(e.message.usage) > 0);
+    idleCompactedAt = 0; overhead = 0;
+    const branch = ctx.sessionManager.getBranch();
+    const last = branch.findLast(e => e.type === "message" && e.message.role === "assistant" && contextTokens(e.message.usage) > 0);
     const tokens = last?.type === "message" && last.message.role === "assistant" ? contextTokens(last.message.usage) : 0;
-    nudger = new ContextNudger(flag("shelley-nudge-tokens", 1), tokens);
+    const previous = branch.findLast(e => e.type === "custom" && e.customType === NUDGE_THRESHOLD);
+    const threshold = flag("shelley-nudge-tokens", 1);
+    thresholdChanged = threshold !== (previous?.type === "custom" ? previous.data : NUDGE_AT);
+    nudger = new ContextNudger(threshold, tokens, thresholdChanged);
     // Node timers are limited to a signed 32-bit millisecond delay.
     idleMinutes = flag("shelley-idle-minutes", 0, Math.floor(2_147_483_647 / 60_000));
     status(ctx, history(ctx));
@@ -123,9 +129,10 @@ export default function shelleyCompaction(pi: ExtensionAPI) {
   pi.on("session_tree", (_e, ctx) => initialize(ctx));
   pi.on("session_shutdown", (_e, ctx) => { cancelIdle(); ctx.ui.setStatus("shelley-compaction", undefined); });
   pi.on("agent_start", () => { cancelIdle(); succeeded = false; });
-  pi.on("input", () => { cancelIdle(); });
-  pi.on("model_select", () => { cancelIdle(); });
-  pi.on("message_start", event => { if (event.message.role === "user") cancelIdle(); });
+  const resumeActiveWork = () => { cancelIdle(); idleTurn = false; };
+  pi.on("input", resumeActiveWork);
+  pi.on("model_select", resumeActiveWork);
+  pi.on("message_start", event => { if (event.message.role === "user") resumeActiveWork(); });
   pi.on("message_end", event => {
     if (event.message.role === "assistant") {
       nudger.observe(event.message.usage);
@@ -137,20 +144,34 @@ export default function shelleyCompaction(pi: ExtensionAPI) {
     name: TOOL, label: "Compact in place", executionMode: "sequential", exposure: "model-only",
     description: `Compact this conversation's context in place.
 Call with action "index" first: it lists the older messages and explains what to do.
-(Right after a "Context is Nk." nudge, which carries the index, you can skip it.)
+(Right after a nudge that carries the index, go straight to "compact".)
 Then call with action "compact" to collapse message ranges into short notes
-and trim tool outputs. Originals stay in the session.`,
+and trim tool outputs. Originals stay in the session.
+If nothing is worth compacting, call with action "skip": it compacts nothing.
+During active work, skip leaves history unchanged. In an idle compaction turn,
+skip drops context nudges and earlier compact_in_place calls.`,
     parameters: Type.Object({
-      action: Type.Union([Type.Literal("index"), Type.Literal("compact")]),
-      trim: Type.Optional(Type.Array(Type.String())),
-      collapse: Type.Optional(Type.Array(Type.Object({ from: Type.String(), to: Type.String(), note: Type.String({ description: "what still matters from the range" }) }))),
+      action: Type.Enum(["index", "compact", "skip"], { type: "string" }),
+      trim: Type.Optional(Type.Array(Type.String(), { description: "compact: ids of index rows whose tool outputs to trim" })),
+      collapse: Type.Optional(Type.Array(Type.Object({
+        from: Type.String(), to: Type.String(), note: Type.String({ description: "what still matters from the range" }),
+      }), { description: "compact: ranges of index ids (inclusive) to replace with a note" })),
     }),
     async execute(_id, input, signal, _update, ctx) {
       signal?.throwIfAborted();
       const items = history(ctx);
-      if (input.action === "index") return output(compactIndex(items));
+      if (input.action === "index") return output(indexFor(items, ctx));
+      const idle = idleTurn && !ctx.hasPendingMessages();
+      if (input.action === "skip" && !idle) {
+        buildCompaction(items, input); // Validate without hiding earlier evidence.
+        return output("Skipped; context unchanged.");
+      }
       const sessionId = ctx.sessionManager.getSessionId();
-      const record = prepareRecord(items, input, sessionId);
+      const rate = modelCharsPerToken(ctx.model);
+      const record = prepareRecord(items, input, sessionId, KEEP_RECENT, rate);
+      if (input.action === "skip" && !record.hiddenEntryIds.length && !record.hiddenToolUseIds.length) {
+        return { ...output("Nothing to skip: no context nudges or earlier compact_in_place calls in context."), terminate: true };
+      }
       const after = applyCompaction(items, record, sessionId, "preview");
       // No await between reading the branch, validation and persistence. The current
       // call has no result yet, so it is not hidden; it remains the compaction receipt.
@@ -158,7 +179,9 @@ and trim tool outputs. Originals stay in the session.`,
       append(ctx, RECORD, record);
       compactedSinceRequest = true;
       cancelIdle(); status(ctx, after);
-      return output(`Compacted: ${record.squishes.length} collapsed, ${record.trims.length} trimmed; history ~${itemTokens(items)} -> ~${itemTokens(after)} tokens.`);
+      if (idle) idleCompactedAt = idleCompactionSize(after, rate, idleCompactedAt).compactable;
+      const action = input.action === "skip" ? "Skipped" : `Compacted: ${record.squishes.length} collapsed, ${record.trims.length} trimmed`;
+      return { ...output(`${action}; context ~${overhead + itemTokens(items, rate)} -> ~${overhead + itemTokens(after, rate)} tokens.`), terminate: idle };
     },
   });
 
@@ -183,18 +206,23 @@ and trim tool outputs. Originals stay in the session.`,
     try {
       ctx.signal?.throwIfAborted();
       let items = history(ctx);
-      // Shelley injects just before each request, including the first of a turn.
-      // Immediately after compaction, usage still describes the old context.
-      const size = compactedSinceRequest ? undefined : nudger.take();
+      // Pi owns the prompt and tool loadout. Fold its patches so removed ranges cannot strand deltas.
+      const system = getCurrentSystemMessage(convertToLlm(event.messages));
+      overhead = system ? contextOverhead(getCurrentSystemPrompt([system]), system.toolsAdded ?? [], modelCharsPerToken(ctx.model)) : 0;
+      // Usage is stale immediately after compaction. An idle turn already has an index.
+      const toolEnabled = enabled();
+      const size = compactedSinceRequest || !toolEnabled ? undefined : nudger.take();
       compactedSinceRequest = false;
-      if (size) {
-        append(ctx, NUDGE, { content: `${size}\n\n${compactIndex(items)}` });
+      // Persist flag changes on the first request, never just by opening a session.
+      if (toolEnabled && thresholdChanged) {
+        append(ctx, NUDGE_THRESHOLD, nudger.at);
+        thresholdChanged = false;
+      }
+      if (size && !idleTurn) {
+        append(ctx, NUDGE, { content: `${size}\n\n${indexFor(items, ctx)}` });
         items = history(ctx);
       }
       status(ctx, items);
-      // The extension owns conversation projection. Pi still owns the current
-      // prompt/tool loadout; checkpoint it so removed ranges cannot strand deltas.
-      const system = getCurrentSystemMessage(convertToLlm(event.messages));
       return { messages: [...(system ? [system] : []), ...await withImages(ctx, items)] };
     } catch (error) {
       // Pi swallows hook exceptions, and still invokes streamFunction with an aborted
@@ -206,6 +234,7 @@ and trim tool outputs. Originals stay in the session.`,
   });
 
   pi.on("session_before_compact", (event, ctx) => {
+    if (!enabled() && !ctx.sessionManager.getBranch().some(e => e.type === "custom" && e.customType === RECORD)) return;
     if (event.reason === "manual") ctx.ui.notify("Shelley owns compaction in this session. Use /scompact.", "info");
     return { cancel: true };
   });
@@ -213,6 +242,7 @@ and trim tool outputs. Originals stay in the session.`,
     description: "Ask the agent to compact its context in place (optional preservation instructions)",
     handler: async (instructions, ctx) => {
       await ctx.waitForIdle();
+      if (!enabled()) return ctx.ui.notify("Enable compact_in_place before using /scompact.", "warning");
       pi.sendUserMessage("Compact your context in place." + (instructions.trim() ? `\n\n${instructions.trim()}` : ""));
     },
   });
@@ -245,16 +275,19 @@ and trim tool outputs. Originals stay in the session.`,
   pi.on("agent_settled", (event, ctx) => {
     cancelIdle();
     if (idleTurn) { idleTurn = false; return; }
-    if (!idleMinutes || event.aborted || !succeeded) return;
+    if (!idleMinutes || event.aborted || !succeeded || !enabled()) return;
     const leaf = ctx.sessionManager.getLeafId();
     timer = setTimeout(() => {
       timer = undefined;
-      if (!ctx.isIdle() || ctx.hasPendingMessages() || ctx.sessionManager.getLeafId() !== leaf) return;
+      if (!ctx.isIdle() || ctx.hasPendingMessages() || ctx.sessionManager.getLeafId() !== leaf || !enabled()) return;
       try {
-        const items = history(ctx), view = compactionView(items);
-        if (itemTokens(view) < IDLE_MIN_TOKENS || recentStart(view, KEEP_RECENT) === 0) return;
+        const items = history(ctx);
+        const { compactable, eligible } = idleCompactionSize(items, modelCharsPerToken(ctx.model), idleCompactedAt);
+        if (!eligible) return;
+        const content = `${idlePrompt(idleMinutes)}\n\n${indexFor(items, ctx)}`;
+        idleCompactedAt = compactable;
         idleTurn = true;
-        pi.sendMessage({ customType: NUDGE, content: `${idlePrompt(idleMinutes)}\n\n${compactIndex(items)}`, display: true, details: { idle: true } }, { triggerTurn: true });
+        pi.sendMessage({ customType: NUDGE, content, display: false, details: { idle: true } }, { triggerTurn: true });
       } catch (error) {
         idleTurn = false;
         ctx.ui.notify(`Idle compaction failed: ${error instanceof Error ? error.message : String(error)}`, "error");
