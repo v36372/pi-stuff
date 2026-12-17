@@ -6,7 +6,7 @@ import { Type } from "typebox";
 import {
   TOOL, RECORD, NUDGE, KEEP_RECENT, NUDGE_AT,
   applyCompaction, buildCompaction, compactIndex, contextTokens, ContextNudger,
-  idleCompactionSize, itemTokens, prepareRecord, type Compaction, type Item,
+  idleCompactionSize, itemTokens, prepareRecord, pressureRecord, type Compaction, type Item,
 } from "./core.ts";
 import { contextOverhead, modelCharsPerToken } from "./compaction-tokens.ts";
 import { restoreSidecarImages } from "./sidecar-images.ts";
@@ -109,10 +109,11 @@ export default function shelleyCompaction(pi: ExtensionAPI) {
     cancelIdle(); compactedSinceRequest = false; idleTurn = false; succeeded = false;
     idleCompactedAt = 0; overhead = 0;
     const branch = ctx.sessionManager.getBranch();
-    const last = branch.findLast(e => e.type === "message" && e.message.role === "assistant" && contextTokens(e.message.usage) > 0);
+    const last = branch.findLast(e => (e.type === "custom" && e.customType === RECORD) ||
+      (e.type === "message" && e.message.role === "assistant" && contextTokens(e.message.usage) > 0));
     const tokens = last?.type === "message" && last.message.role === "assistant" ? contextTokens(last.message.usage) : 0;
     const previous = branch.findLast(e => e.type === "custom" && e.customType === NUDGE_THRESHOLD);
-    const threshold = flag("shelley-nudge-tokens", 1);
+    const threshold = Math.min(flag("shelley-nudge-tokens", 1), Math.floor((ctx.model?.contextWindow ?? Infinity) * 0.55));
     thresholdChanged = threshold !== (previous?.type === "custom" ? previous.data : NUDGE_AT);
     nudger = new ContextNudger(threshold, tokens, thresholdChanged);
     // Node timers are limited to a signed 32-bit millisecond delay.
@@ -131,7 +132,7 @@ export default function shelleyCompaction(pi: ExtensionAPI) {
   pi.on("agent_start", () => { cancelIdle(); succeeded = false; });
   const resumeActiveWork = () => { cancelIdle(); idleTurn = false; };
   pi.on("input", resumeActiveWork);
-  pi.on("model_select", resumeActiveWork);
+  pi.on("model_select", (_e, ctx) => initialize(ctx));
   pi.on("message_start", event => { if (event.message.role === "user") resumeActiveWork(); });
   pi.on("message_end", event => {
     if (event.message.role === "assistant") {
@@ -211,15 +212,37 @@ skip drops context nudges and earlier compact_in_place calls.`,
       overhead = system ? contextOverhead(getCurrentSystemPrompt([system]), system.toolsAdded ?? [], modelCharsPerToken(ctx.model)) : 0;
       // Usage is stale immediately after compaction. An idle turn already has an index.
       const toolEnabled = enabled();
-      const size = compactedSinceRequest || !toolEnabled ? undefined : nudger.take();
+      const window = ctx.model?.contextWindow ?? Infinity;
+      const charsPerToken = modelCharsPerToken(ctx.model);
+      const pressure = toolEnabled && !idleTurn && Number.isFinite(window) &&
+        ((!compactedSinceRequest && nudger.tokens >= window * 0.75) || itemTokens(items, charsPerToken) >= window * 0.5);
+      let size = compactedSinceRequest || !toolEnabled ? undefined : nudger.take();
       compactedSinceRequest = false;
       // Persist flag changes on the first request, never just by opening a session.
       if (toolEnabled && thresholdChanged) {
         append(ctx, NUDGE_THRESHOLD, nudger.at);
         thresholdChanged = false;
       }
-      if (size && !idleTurn) {
-        append(ctx, NUDGE, { content: `${size}\n\n${indexFor(items, ctx)}` });
+      if (pressure) {
+        const session = ctx.sessionManager.getSessionId();
+        const record = pressureRecord(items, session, charsPerToken);
+        if (record) {
+          const after = applyCompaction(items, record, session, "preview");
+          if (itemTokens(after, charsPerToken) < itemTokens(items, charsPerToken)) {
+            append(ctx, RECORD, record);
+            items = history(ctx);
+            nudger = new ContextNudger(nudger.at);
+            size = undefined;
+            ctx.ui.notify("Shelley freed context locally. Archived tool exchanges remain available via read_compacted.", "info");
+          }
+        } else if (!size && items.at(-1)?.message.role !== "toolResult") {
+          size = "Context is under pressure.";
+        }
+      }
+      if (size && !idleTurn && !items.some(it => it.nudge)) {
+        const index = pressure ? "" : indexFor(items, ctx);
+        const hint = index && Buffer.byteLength(index) <= 24_000 ? index : "Call compact_in_place with action index now.";
+        append(ctx, NUDGE, { content: `${size} Compact older work now.\n\n${hint}` });
         items = history(ctx);
       }
       status(ctx, items);

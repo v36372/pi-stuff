@@ -198,6 +198,43 @@ export function applyCompaction(items: Item[], c: Compaction, session: string, r
   return hideItems(out, c.hiddenEntryIds, c.hiddenToolUseIds);
 }
 
+// Under pressure, archive only complete, older tool exchanges without prose.
+export function pressureRecord(history: Item[], session: string, charsPerToken = 4): Compaction | undefined {
+  const last = history.at(-1)?.message;
+  if (last?.role === "toolResult" && last.toolName === TOOL && !last.isError &&
+      last.content.some(b => b.type === "text" && b.text.startsWith("## Index"))) return;
+  const items = compactionView(history);
+  const { rows, recentRow } = selectionRows(history, items, recentStart(items, KEEP_RECENT, charsPerToken));
+  const collapse: NonNullable<Input["collapse"]> = [];
+  let start = 0, tokens = 0;
+  const flush = (end: number) => {
+    if (tokens > 100) collapse.push({
+      from: rows[start].id, to: rows[end - 1].id,
+      note: `Archived ${end - start} older tool exchanges under context pressure. Use read_compacted for original commands and results.`,
+    });
+    start = end;
+    tokens = 0;
+  };
+  for (let i = 0; i < recentRow; i++) {
+    const row = rows[i].items, first = row[0], tools = calls(first);
+    const ids = new Set(tools.map(c => c.id));
+    const complete = ids.size > 0 && ids.size === tools.length && row.length === ids.size + 1 &&
+      row.slice(1).every(it => it.message.role === "toolResult" && ids.delete(it.message.toolCallId));
+    if (!rows[i].collapsible || !complete || blocks(first.message).some(b => b.type !== "thinking" && b.type !== "toolCall")) {
+      flush(i);
+      start = i + 1;
+      continue;
+    }
+    const size = itemTokens(row, charsPerToken);
+    if (tokens + size > TARGET_COLLAPSE) flush(i);
+    tokens += size;
+  }
+  flush(recentRow);
+  if (collapse.length) return prepareRecord(history, { action: "compact", collapse }, session, KEEP_RECENT, charsPerToken);
+  const stale = history.filter(it => it.nudge && estimateTokens(it.message, charsPerToken) > 100);
+  if (stale.length) return { trims: [], squishes: [], hiddenEntryIds: stale.map(it => it.from), hiddenToolUseIds: [] };
+}
+
 export function prepareRecord(history: Item[], input: Input, session: string, keep = KEEP_RECENT, charsPerToken = 4): Compaction {
   const c = buildCompaction(history, input, keep, charsPerToken);
   Object.assign(c, evidence(applyCompaction(history, c, session, "preview")));
