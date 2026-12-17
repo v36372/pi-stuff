@@ -43,6 +43,7 @@
     "-extensions/pi-quit-and-delete/index.ts",
     "-extensions/pi-text-box/index.ts",
     "-extensions/pi-up-history/src/index.ts",
+    "-extensions/pi-web-tools/src/index.ts",
     "-extensions/pi-welcome-screen/src/index.ts",
     "-extensions/turn-separator/index.ts",
     "-extensions/turn-stats/index.ts",

@@ -47,24 +47,23 @@ SSWEENS_PACKAGES=(
 )
 TOOL_DISPLAY_REPO="https://github.com/nicobailon/pi-tool-display.git"
 TOOL_DISPLAY_REF="fca8c858a0989b63eba18ab935f3d8ed78354c3a"
+WEB_TOOLS_REPO="https://github.com/dmmulroy/pi-web-tools.git"
+WEB_TOOLS_REF="1590727735e383a741bb03b5a7ce460eb6717b14"
 
 usage() {
-	printf 'Usage: %s [--dry-run]\n' "$(basename "$0")"
+	printf 'Usage: %s [--pi-web-tools] [--dry-run]\n' "$(basename "$0")"
 }
 
 dry_run=false
-case "${1:-}" in
-	"") ;;
-	--dry-run) dry_run=true ;;
-	-h|--help)
-		usage
-		exit 0
-		;;
-	*)
-		usage >&2
-		exit 2
-		;;
-esac
+web_tools_only=false
+for option in "$@"; do
+	case "$option" in
+		--dry-run) dry_run=true ;;
+		--pi-web-tools) web_tools_only=true ;;
+		-h|--help) usage; exit 0 ;;
+		*) usage >&2; exit 2 ;;
+	esac
+done
 
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 repo_root="$(git -C "$script_dir" rev-parse --show-toplevel)"
@@ -86,17 +85,55 @@ for package in "${SSWEENS_PACKAGES[@]}"; do
 	targets+=("extensions/$package")
 done
 targets+=("extensions/pi-tool-display")
+if [[ "$web_tools_only" == true ]]; then
+	targets=()
+fi
+targets+=("extensions/pi-web-tools" ":(exclude)extensions/pi-web-tools/vendor" ":(exclude)extensions/pi-web-tools/VENDORED.md")
 
 if [[ "$dry_run" == false ]]; then
-	changes="$(git -C "$repo_root" status --short -- "${targets[@]}")"
+	changes="$(git -C "$repo_root" status --short --untracked-files=all -- "${targets[@]}")"
 	if [[ -n "$changes" ]]; then
-	printf 'Refusing to overwrite uncommitted vendored-extension changes:\n%s\n' "$changes" >&2
-	exit 1
+		printf 'Refusing to overwrite uncommitted vendored-extension changes:\n%s\n' "$changes" >&2
+		exit 1
 	fi
 fi
 
 temp_dir="$(mktemp -d "${TMPDIR:-/tmp}/pi-extensions.XXXXXX")"
 trap 'rm -rf "$temp_dir"' EXIT
+
+rsync_args=(-rlpc --delete --exclude node_modules --itemize-changes)
+if [[ "$dry_run" == true ]]; then
+	rsync_args+=(--dry-run)
+	printf 'Dry run\n'
+else
+	printf 'Updating vendored extensions\n'
+fi
+
+# Prepare the pinned source and dependencies before touching the installed copy.
+web_tools_source="$temp_dir/pi-web-tools"
+web_tools_target="$repo_root/extensions/pi-web-tools"
+git init --quiet "$web_tools_source"
+git -C "$web_tools_source" fetch --quiet --depth 1 "$WEB_TOOLS_REPO" "$WEB_TOOLS_REF"
+git -C "$web_tools_source" checkout --quiet --detach FETCH_HEAD
+git -C "$web_tools_source" apply "$web_tools_target/vendor/pdf-warnings.patch"
+if [[ "$dry_run" == false ]]; then
+	(cd "$web_tools_source" && npm ci --omit=dev --omit=peer --ignore-scripts --no-audit --no-fund)
+fi
+
+sync_pi_web_tools() {
+	printf '\n%s@%s\n\n[pi-web-tools]\n' "$WEB_TOOLS_REPO" "$WEB_TOOLS_REF"
+	# macOS openrsync reports timestamp-only differences for every fresh checkout.
+	rsync "${rsync_args[@]}" --exclude /.git --exclude /vendor --exclude /VENDORED.md --exclude /.traces \
+		"$web_tools_source/" "$web_tools_target/" | awk '$1 !~ /^[.]f[.][.]T[.]+$/'
+	if [[ "$dry_run" == false ]]; then
+		rsync -rlpc --delete "$web_tools_source/node_modules/" "$web_tools_target/node_modules/"
+	fi
+}
+
+if [[ "$web_tools_only" == true ]]; then
+	sync_pi_web_tools
+	exit 0
+fi
 
 git clone --quiet --depth 1 --branch "$ANGRISTAN_REF" "$ANGRISTAN_REPO" "$temp_dir/angristan"
 git clone --quiet --depth 1 --branch "$KAUSH_REF" "$KAUSH_REPO" "$temp_dir/kaush"
@@ -162,14 +199,7 @@ for package in "${SSWEENS_PACKAGES[@]}"; do
 	fi
 done
 
-rsync_args=(-rlpc --delete --exclude node_modules --itemize-changes)
-if [[ "$dry_run" == true ]]; then
-	rsync_args+=(--dry-run)
-	printf 'Dry run\n'
-else
-	printf 'Updating vendored extensions\n'
-fi
-
+sync_pi_web_tools
 printf '\n%s@%s\n' "$ANGRISTAN_REPO" "$angristan_commit"
 for extension in "${ANGRISTAN_EXTENSIONS[@]}"; do
 	printf '\n[%s]\n' "$extension"

@@ -1,0 +1,54 @@
+diff --git a/src/fetch/pdf-text-extractor.ts b/src/fetch/pdf-text-extractor.ts
+index bd9448b..9b25906 100644
+--- a/src/fetch/pdf-text-extractor.ts
++++ b/src/fetch/pdf-text-extractor.ts
+@@ -100,8 +100,14 @@ export const makePdfTextExtractor = Effect.gen(function* () {
+ 		extractText: Effect.fn("PdfTextExtractor.extractText")(function* (pdf: Uint8Array) {
+ 			const unpdf = yield* loadUnpdf;
+ 			const document = yield* Effect.acquireRelease(
+-				// PDF.js takes ownership of the buffer it is given, so it gets its own copy.
+-				Effect.tryPromise({ try: () => unpdf.getDocumentProxy(new Uint8Array(pdf)), catch: extractionFailed }),
++				Effect.tryPromise({
++					try: async () => {
++						const { VerbosityLevel } = await unpdf.getResolvedPDFJS();
++						// PDF.js takes ownership of its buffer and prints recovery warnings over Pi's editor.
++						return unpdf.getDocumentProxy(new Uint8Array(pdf), { verbosity: VerbosityLevel.ERRORS });
++					},
++					catch: extractionFailed,
++				}),
+ 				(loaded) => Effect.tryPromise(() => loaded.loadingTask.destroy()).pipe(Effect.ignore),
+ 			);
+ 			const { totalPages, text } = yield* Effect.tryPromise({
+diff --git a/test/fetch/pdf-text-extractor.test.ts b/test/fetch/pdf-text-extractor.test.ts
+index 9732b2d..276e46c 100644
+--- a/test/fetch/pdf-text-extractor.test.ts
++++ b/test/fetch/pdf-text-extractor.test.ts
+@@ -1,5 +1,6 @@
+ import { assert, describe, it, layer } from "@effect/vitest";
+ import { Arbitrary, Effect, Option } from "effect";
++import { vi } from "vitest";
+ 
+ import {
+ 	formatPdfPages,
+@@ -24,6 +25,21 @@ layer(pdfTextExtractorLayer)("PdfTextExtractor", (it) => {
+ 		}),
+ 	);
+ 
++	it.effect("recovers PDF text without writing warnings over the Pi editor", () =>
++		Effect.gen(function* () {
++			// A bad cross-reference offset triggers PDF.js recovery even without an embedded font.
++			const pdf = new TextDecoder().decode(buildPdf(["Readable"])).replace(/startxref\n\d+/, "startxref\n0");
++			const warnings = vi.spyOn(console, "warn");
++			try {
++				const pages = yield* extractText(new TextEncoder().encode(pdf));
++				assert.deepStrictEqual(pages, ["Readable"]);
++				assert.isEmpty(warnings.mock.calls);
++			} finally {
++				warnings.mockRestore();
++			}
++		}),
++	);
++
+ 	it.effect("leaves the caller's bytes usable after extraction", () =>
+ 		Effect.gen(function* () {
+ 			const pdf = buildPdf(["Reusable"]);

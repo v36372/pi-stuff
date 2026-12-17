@@ -34,12 +34,17 @@
     "https://github.com/joelhooks/pi-claude-bridge",
     "https://github.com/hjanuschka/pi-multi-pass",
     "git:github.com/johnlindquist/pi-emphasis",
-    "git:github.com/dmmulroy/pi-web-tools",
     "npm:@howaboua/pi-codex-conversion",
     "git:github.com/dmmulroy/rex-sdk@43fe9ba3028ce687b66e451a9549f8262abf92b9",
     "npm:pi-autoresearch",
     "npm:pi-better",
     "git:github.com/johnlindquist/pi-emphasis",
     "npm:pi-grok-cli"
-  ]
+  ],
+  "extensionChangelogVersions": {
+    "{\"source\":\"https://github.com/joelhooks/pi-claude-bridge\",\"scope\":\"user\"}": "0.9.3",
+    "{\"source\":\"npm:@howaboua/pi-codex-conversion\",\"scope\":\"user\"}": "5.5.0",
+    "{\"source\":\"npm:pi-autoresearch\",\"scope\":\"user\"}": "2.4.0",
+    "{\"source\":\"npm:pi-better\",\"scope\":\"user\"}": "0.2.0"
+  }
 }
